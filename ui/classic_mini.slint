@@ -73,6 +73,19 @@ export component ClassicMini inherits Rectangle {
         font-size: 12px;
         color: #ffffff;
     }
+    if with-text && App.track-format != "": Text {
+        x: 12px;
+        y: root.mid - 36px;
+        width: parent.width - 24px;
+        height: 14px;
+        text: App.track-format;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 11px;
+        color: #ffffff99;
+    }
 
     if wide: PlayerButton {
         x: root.width / 2 - 2 * root.step - 20px;

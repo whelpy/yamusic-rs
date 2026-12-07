@@ -47,6 +47,7 @@ impl Engine {
             s.track = Some(t.clone());
             s.position = 0.0;
             s.duration = t.duration_ms as f32 / 1000.0;
+            s.format.clear();
             s.loading = true;
         }
         if self.prefetch.as_ref().is_some_and(|(key, _)| key.matches(&t.id)) {

@@ -200,7 +200,16 @@ fn pick_variant(arr: &[Value], quality: u8) -> Option<&Value> {
     .or_else(|| arr.iter().max_by_key(rank))
 }
 
-/// Прямая ссылка на аудио и его формат («MP3 320»).
+/// Подпись играющего файла: «FLAC», «MP3 · 320 kbps».
+fn stream_label(codec: &str, bitrate: u64) -> String {
+    let codec = codec.replace("flac-mp4", "flac").replace("he-", "HE-").to_uppercase();
+    match bitrate {
+        0 => codec,
+        kbps => format!("{codec} · {kbps} kbps"),
+    }
+}
+
+/// Прямая ссылка на аудио и его формат («MP3 · 320 kbps»).
 pub struct StreamUrl {
     pub url: String,
     pub format: String,
@@ -395,12 +404,16 @@ impl Api {
 
     // ---------- аудио ----------
 
-    /// Что играть и его формат («FLAC», «MP3 320»). При «Превосходном» качестве — lossless.
+    /// Что играть и его формат («FLAC», «MP3 · 320 kbps»). При «Превосходном» качестве — lossless.
     pub(crate) fn stream_url(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
         if quality == 0 {
             match self.file_info(track_id, "lossless", "flac-mp4,flac") {
-                Ok((codec, url)) if codec.starts_with("flac") => {
-                    return Ok(StreamUrl { url, format: "FLAC".into(), again: Again::File { quality: "lossless", codec } });
+                Ok((codec, url, bitrate)) if codec.starts_with("flac") => {
+                    return Ok(StreamUrl {
+                        url,
+                        format: stream_label(&codec, bitrate),
+                        again: Again::File { quality: "lossless", codec },
+                    });
                 }
                 Ok(_) => {}
                 Err(e) => crate::config::log(format!("flac {track_id}: {e}")),
@@ -409,14 +422,14 @@ impl Api {
         self.mp3_url(track_id, quality)
     }
 
-    /// Прямая ссылка на mp3 и его формат («MP3 320»): сначала download-info, потом get-file-info.
+    /// Прямая ссылка на mp3 и его формат («MP3 · 320 kbps»): сначала download-info, потом get-file-info.
     pub(crate) fn mp3_url(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
         match self.stream_url_legacy(track_id, quality) {
             Ok(u) => Ok(u),
             Err(e1) => self
                 .file_info(track_id, "nq", "mp3,aac,he-aac")
-                .map(|(codec, url)| StreamUrl {
-                    format: codec.replace("he-", "HE-").to_uppercase(),
+                .map(|(codec, url, bitrate)| StreamUrl {
+                    format: stream_label(&codec, bitrate),
                     url,
                     again: Again::File { quality: "nq", codec },
                 })
@@ -436,7 +449,7 @@ impl Api {
             }
             Again::File { quality, codec } => {
                 let codecs = if codec.is_empty() { "mp3,aac,he-aac" } else { codec.as_str() };
-                let (got, url) = self.file_info(track_id, quality, codecs)?;
+                let (got, url, _) = self.file_info(track_id, quality, codecs)?;
                 if !codec.is_empty() && !got.eq_ignore_ascii_case(codec) {
                     return Err(format!("докачка получила кодек {got}"));
                 }
@@ -447,7 +460,7 @@ impl Api {
 
     /// Lossless без шифрования есть только как FLAC в MP4. None — у трека нет FLAC.
     pub fn flac_url(&self, track_id: &str) -> Res<Option<String>> {
-        let (codec, url) = self.file_info(track_id, "lossless", "flac-mp4,flac")?;
+        let (codec, url, _) = self.file_info(track_id, "lossless", "flac-mp4,flac")?;
         Ok(codec.starts_with("flac").then_some(url))
     }
 
@@ -456,11 +469,7 @@ impl Api {
         let arr = v.as_array().ok_or("пустой download-info")?;
         let pick = pick_variant(arr, quality).ok_or("нет вариантов загрузки")?;
         let key = variant_key(pick);
-        let codec = key.codec.to_uppercase();
-        let format = match key.bitrate {
-            0 => codec,
-            kbps => format!("{codec} {kbps}"),
-        };
+        let format = stream_label(&key.codec, key.bitrate);
         let info_url = pick.get("downloadInfoUrl").and_then(|u| u.as_str()).ok_or("нет downloadInfoUrl")?;
         Ok(StreamUrl { url: self.mp3_from_info(info_url)?, format, again: Again::Variant(key) })
     }
@@ -477,8 +486,8 @@ impl Api {
         direct_mp3(&xml)
     }
 
-    /// Кодек и ссылка из get-file-info.
-    fn file_info(&self, track_id: &str, quality: &str, codecs: &str) -> Res<(String, String)> {
+    /// Кодек, ссылка и битрейт из get-file-info.
+    fn file_info(&self, track_id: &str, quality: &str, codecs: &str) -> Res<(String, String, u64)> {
         let ts = now().as_secs().to_string();
         let transports = "raw";
         let mut sg = sign(&format!("{ts}{track_id}{quality}{codecs}{transports}").replace(',', ""))?;
@@ -500,7 +509,8 @@ impl Api {
             .and_then(|u| u.as_str())
             .or_else(|| di.get("urls")?.get(0)?.as_str())
             .ok_or("нет url в downloadInfo")?;
-        Ok((str_of(di, "codec"), url.to_string()))
+        let bitrate = di.get("bitrateInKbps").and_then(|b| b.as_u64()).unwrap_or(0);
+        Ok((str_of(di, "codec"), url.to_string(), bitrate))
     }
 
     /// Скачать файл потоком на диск; поднятый `stop` прерывает загрузку на следующем куске.
@@ -599,6 +609,14 @@ mod tests {
         assert!(on.contains("WebNextWaveLikesAndShares"));
         assert_eq!(on.len(), 1);
         assert!(experiments_on(&json!([])).is_empty());
+    }
+
+    #[test]
+    fn stream_label_codec_and_bitrate() {
+        assert_eq!(stream_label("flac-mp4", 0), "FLAC");
+        assert_eq!(stream_label("mp3", 320), "MP3 · 320 kbps");
+        assert_eq!(stream_label("he-aac", 192), "HE-AAC · 192 kbps");
+        assert_eq!(stream_label("aac", 0), "AAC");
     }
 
     fn variants() -> Vec<Value> {
