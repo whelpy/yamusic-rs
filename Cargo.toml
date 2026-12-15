@@ -65,6 +65,10 @@ features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control", "image-data"] }
+# Значок окна на Wayland: winit его не передаёт, KWin берёт картинку из xdg_toplevel_icon.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+rustix = { version = "1", features = ["fs"] }
 # MPRIS на zbus 5, как у slint: второй копии zbus в сборке нет. async-io и futures-lite
 # приходят вместе с zbus и нужны для таймера и ожидания двух задач без tokio.
 mpris-server = "0.10"

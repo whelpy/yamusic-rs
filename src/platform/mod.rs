@@ -3,6 +3,8 @@
 pub mod discord;
 #[cfg(target_os = "linux")]
 pub mod mpris;
+#[cfg(target_os = "linux")]
+mod wayland_icon;
 pub mod secret;
 #[cfg(windows)]
 pub mod smtc;
@@ -88,7 +90,11 @@ pub fn init_process() {
     #[cfg(windows)]
     smtc::register_app_id();
     #[cfg(target_os = "linux")]
-    sys::audio_identity();
+    {
+        sys::audio_identity();
+        // До окна: KWin ищет yamusic-rs.desktop в момент показа, а не после.
+        sys::install_launcher();
+    }
 }
 
 /// Убрать значок из трея перед выходом.

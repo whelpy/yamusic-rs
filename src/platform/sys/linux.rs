@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 /// Как app_id в main.rs и имя .desktop в пакете.
-const APP_ID: &str = "yamusic-rs";
+pub(super) const APP_ID: &str = "yamusic-rs";
 
 /// Имя и значок в микшере громкости. Звук идёт через ALSA, и без этого PulseAudio и PipeWire
 /// показывают поток как «ALSA plug-in [yamusic-rs]». PULSE_PROP_* читает модуль pulse из
@@ -32,13 +32,133 @@ pub fn created(w: &slint::Window) -> bool {
     w.with_winit_window(|_| ()).is_some()
 }
 
-/// Значок окна для X11 (`_NET_WM_ICON`). На Wayland его берут из .desktop по app_id.
+/// Значок окна. На X11 это `_NET_WM_ICON` (на Wayland `set_window_icon` пустой).
+/// KWin без своей картинки рисует значок «wayland»: пиксели отдаём протоколом
+/// `xdg_toplevel_icon`, имя для темы — через .desktop из `install_launcher`.
 pub fn prepare(w: &slint::Window) {
     let Ok(img) = image::load_from_memory(include_bytes!("../../../packaging/icons/256.png")) else { return };
     let img = img.to_rgba8();
     let (iw, ih) = img.dimensions();
     if let Ok(icon) = winit::window::Icon::from_rgba(img.into_raw(), iw, ih) {
         w.with_winit_window(|w| w.set_window_icon(Some(icon)));
+    }
+    super::wayland_icon::apply(w);
+}
+
+const LAUNCHER_MARK: &str = "X-Yamusic-Rs-Generated=true";
+
+const LAUNCHER_ICONS: &[(u32, &[u8])] = &[
+    (16, include_bytes!("../../../packaging/icons/16.png")),
+    (32, include_bytes!("../../../packaging/icons/32.png")),
+    (48, include_bytes!("../../../packaging/icons/48.png")),
+    (64, include_bytes!("../../../packaging/icons/64.png")),
+    (128, include_bytes!("../../../packaging/icons/128.png")),
+    (256, include_bytes!("../../../packaging/icons/256.png")),
+];
+
+fn data_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![xdg("XDG_DATA_HOME", ".local/share")];
+    match std::env::var("XDG_DATA_DIRS") {
+        Ok(list) if !list.is_empty() => dirs.extend(list.split(':').filter(|s| !s.is_empty()).map(PathBuf::from)),
+        _ => {
+            dirs.push(PathBuf::from("/usr/local/share"));
+            dirs.push(PathBuf::from("/usr/share"));
+        }
+    }
+    dirs
+}
+
+fn desktop_path(dir: &std::path::Path) -> PathBuf {
+    dir.join("applications").join(format!("{APP_ID}.desktop"))
+}
+
+fn generated(path: &std::path::Path) -> bool {
+    std::fs::read_to_string(path).ok().is_some_and(|text| text.contains(LAUNCHER_MARK))
+}
+
+fn icon_installed(dirs: &[PathBuf]) -> bool {
+    dirs.iter().any(|dir| {
+        LAUNCHER_ICONS.iter().any(|(size, _)| dir.join(format!("icons/hicolor/{size}x{size}/apps/{APP_ID}.png")).is_file())
+    })
+}
+
+/// Положить png в тему hicolor. Устаревший `icon-theme.cache` в этой папке прячет новый файл,
+/// поэтому после записи его убираем: тема тогда читает каталог напрямую.
+fn write_icons(data_home: &std::path::Path) -> bool {
+    let root = data_home.join("icons/hicolor");
+    let mut wrote = false;
+    for (size, bytes) in LAUNCHER_ICONS {
+        let path = root.join(format!("{size}x{size}/apps/{APP_ID}.png"));
+        if std::fs::read(&path).ok().as_deref() == Some(*bytes) {
+            continue;
+        }
+        let Some(dir) = path.parent() else { return false };
+        if std::fs::create_dir_all(dir).is_err() || std::fs::write(&path, bytes).is_err() {
+            return false;
+        }
+        wrote = true;
+    }
+    if wrote {
+        let _ = std::fs::remove_file(root.join("icon-theme.cache"));
+    }
+    root.join(format!("256x256/apps/{APP_ID}.png")).is_file()
+}
+
+fn desktop_entry(exe: &std::path::Path) -> String {
+    format!(
+        "\
+[Desktop Entry]
+Type=Application
+Name={name}
+GenericName=Music player
+GenericName[ru]=Музыкальный плеер
+Comment=Unofficial Yandex Music client
+Comment[ru]=Неофициальный клиент Яндекс Музыки
+Exec=\"{exe}\"
+Icon={APP_ID}
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;yandex;player;музыка;яндекс;
+StartupWMClass={APP_ID}
+{LAUNCHER_MARK}
+",
+        name = env!("APP_NAME"),
+        exe = exe.display(),
+    )
+}
+
+/// Файл запускателя для неустановленной сборки. Пакетный .desktop не перекрываем:
+/// `~/.local/share/applications` стоял бы выше `/usr/share/applications`.
+pub fn install_launcher() {
+    let home = xdg("XDG_DATA_HOME", ".local/share");
+    let ours = desktop_path(&home);
+    let dirs = data_dirs();
+    let packaged = dirs.iter().any(|dir| desktop_path(dir) != ours && desktop_path(dir).is_file());
+    if packaged {
+        if generated(&ours) {
+            let _ = std::fs::remove_file(&ours);
+        }
+        if !icon_installed(&dirs) {
+            let _ = write_icons(&home);
+        }
+        return;
+    }
+    if ours.is_file() && !generated(&ours) {
+        if !icon_installed(&dirs) {
+            let _ = write_icons(&home);
+        }
+        return;
+    }
+    if !write_icons(&home) {
+        return;
+    }
+    let Some(exe) = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok()) else { return };
+    let entry = desktop_entry(&exe);
+    if std::fs::read_to_string(&ours).ok().as_deref() == Some(entry.as_str()) {
+        return;
+    }
+    if ours.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) {
+        let _ = std::fs::write(&ours, entry);
     }
 }
 
