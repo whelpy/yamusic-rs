@@ -36,7 +36,7 @@ pub struct Ahead<S> {
     total: Option<Duration>,
 }
 
-impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
+impl<S: Source + Send + 'static> Ahead<S> {
     pub fn new(inner: S, output_rate: u32) -> Self {
         let (channels, total) = (inner.channels(), inner.total_duration());
         let per_sec = output_rate as usize * channels.max(1) as usize;
@@ -104,8 +104,8 @@ impl<S> Iterator for Ahead<S> {
     }
 }
 
-impl<S: Source<Item = f32>> Source for Ahead<S> {
-    fn current_frame_len(&self) -> Option<usize> {
+impl<S: Source> Source for Ahead<S> {
+    fn current_span_len(&self) -> Option<usize> {
         None
     }
 
@@ -165,7 +165,7 @@ struct Resampler<S> {
     silence_pumps: u8,
 }
 
-impl<S: Source<Item = f32>> Resampler<S> {
+impl<S: Source> Resampler<S> {
     fn new(source: S, output_rate: u32) -> Self {
         let channels = usize::from(source.channels());
         let input_rate = source.sample_rate();
@@ -359,7 +359,7 @@ impl<S: Source<Item = f32>> Resampler<S> {
     }
 }
 
-impl<S: Source<Item = f32>> Iterator for Resampler<S> {
+impl<S: Source> Iterator for Resampler<S> {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
@@ -388,7 +388,7 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
-    fn stereo_ramp() -> rodio::buffer::SamplesBuffer<f32> {
+    fn stereo_ramp() -> rodio::buffer::SamplesBuffer {
         let samples: Vec<_> = (0..4096).flat_map(|frame| {
             let value = frame as f32 / 4096.0;
             [value, -value]
@@ -413,7 +413,7 @@ mod tests {
                 assert!(first.abs() < 1e-2 && second.abs() < 1e-2, "{first} {second} при {rate} Гц");
             }
 
-            let mut output = rodio::source::UniformSourceIterator::<_, f32>::new(queue, 2, rate);
+            let mut output = rodio::source::UniformSourceIterator::<_>::new(queue, 2, rate);
             // Читаем по одному сэмплу, как в микшере: size_hint в rodio 0.20
             // для пустого буфера посреди стереокадра возвращает неверную оценку.
             let played: Vec<_> = std::iter::from_fn(|| output.next()).collect();
@@ -508,7 +508,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let samples = rodio::buffer::SamplesBuffer::new(1, 48_000, vec![0.5f32; 16]);
-            let mut src = rodio::source::UniformSourceIterator::<_, f32>::new(Ahead::new(samples, 48_000), 1, 48_000);
+            let mut src = rodio::source::UniformSourceIterator::<_>::new(Ahead::new(samples, 48_000), 1, 48_000);
             assert_eq!(src.by_ref().count(), 16);
             assert_eq!(src.next(), None);
             src.try_seek(Duration::ZERO).unwrap();

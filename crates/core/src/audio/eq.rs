@@ -170,7 +170,7 @@ pub struct Eq<S> {
     count: u32,
 }
 
-impl<S: Source<Item = f32>> Eq<S> {
+impl<S: Source> Eq<S> {
     pub fn new(inner: S, params: Arc<EqParams>) -> Self {
         let mut eq = Eq {
             inner,
@@ -244,7 +244,7 @@ impl<S: Source<Item = f32>> Eq<S> {
     }
 }
 
-impl<S: Source<Item = f32>> Iterator for Eq<S> {
+impl<S: Source> Iterator for Eq<S> {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
@@ -282,9 +282,9 @@ impl<S: Source<Item = f32>> Iterator for Eq<S> {
     }
 }
 
-impl<S: Source<Item = f32>> Source for Eq<S> {
-    fn current_frame_len(&self) -> Option<usize> {
-        self.inner.current_frame_len()
+impl<S: Source> Source for Eq<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
     }
 
     fn channels(&self) -> u16 {

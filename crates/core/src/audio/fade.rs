@@ -33,7 +33,7 @@ pub struct Fade<S> {
     count: u32,
 }
 
-impl<S: Source<Item = f32>> Fade<S> {
+impl<S: Source> Fade<S> {
     /// `fade_in` — за сколько громкость дойдёт до полной; ноль — сразу полная.
     pub fn new(inner: S, fade_in: Duration, out: Arc<FadeOut>) -> Self {
         let step = step_for(&inner, fade_in);
@@ -43,12 +43,12 @@ impl<S: Source<Item = f32>> Fade<S> {
 }
 
 /// Шаг громкости на сэмпл, чтобы пройти от 0 до 1 за `over`.
-fn step_for<S: Source<Item = f32>>(s: &S, over: Duration) -> f32 {
+fn step_for<S: Source>(s: &S, over: Duration) -> f32 {
     let samples = over.as_secs_f32() * s.sample_rate() as f32 * s.channels().max(1) as f32;
     if samples >= 1.0 { 1.0 / samples } else { 0.0 }
 }
 
-impl<S: Source<Item = f32>> Iterator for Fade<S> {
+impl<S: Source> Iterator for Fade<S> {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
@@ -76,9 +76,9 @@ impl<S: Source<Item = f32>> Iterator for Fade<S> {
     }
 }
 
-impl<S: Source<Item = f32>> Source for Fade<S> {
-    fn current_frame_len(&self) -> Option<usize> {
-        self.inner.current_frame_len()
+impl<S: Source> Source for Fade<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
     }
 
     fn channels(&self) -> u16 {

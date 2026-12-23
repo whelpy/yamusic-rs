@@ -311,6 +311,14 @@ export global App {
     callback eq-set-band(int, float);
     callback eq-set-preamp(float);
     callback eq-select-preset(int);
+    // Выход: тип API и устройство этого типа. Индекс 0 у типа — «По умолчанию».
+    in property <[string]> audio-hosts;
+    in property <int> audio-host;
+    in property <[string]> audio-devices;
+    in property <int> audio-device;
+    callback refresh-audio-outputs();
+    callback set-audio-host(int);
+    callback set-audio-device(int);
 
     // Поиск
     in-out property <string> search-text;

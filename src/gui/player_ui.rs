@@ -446,6 +446,51 @@ impl Ctx {
         c.save();
     }
 
+    pub(super) fn apply_audio_outputs(&self) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let (host, device) = {
+            let st = self.st.borrow();
+            (st.cfg.audio_host.clone(), st.cfg.audio_device.clone())
+        };
+        let hosts = yamusic_core::audio::devices::hosts();
+        let mut host_names = vec![SharedString::from(crate::i18n::tr("По умолчанию"))];
+        host_names.extend(hosts.iter().map(|h| SharedString::from(h.name.as_str())));
+        let host_idx = if host.is_empty() {
+            0
+        } else {
+            hosts.iter().position(|h| h.id == host).map(|i| i + 1).unwrap_or(0)
+        };
+        let (device_names, device_idx) = if host_idx == 0 {
+            let name = yamusic_core::audio::devices::default_device_name()
+                .unwrap_or_else(|| crate::i18n::tr("По умолчанию"));
+            (vec![SharedString::from(name)], 0)
+        } else {
+            let list = yamusic_core::audio::devices::devices(&hosts[host_idx - 1].id);
+            if list.is_empty() {
+                (vec![SharedString::from(crate::i18n::tr("По умолчанию"))], 0)
+            } else {
+                let idx = list.iter().position(|d| d.id == device).unwrap_or(0);
+                (list.into_iter().map(|d| SharedString::from(d.name)).collect(), idx)
+            }
+        };
+        app.set_audio_hosts(ModelRc::from(Rc::new(VecModel::from(host_names))));
+        app.set_audio_host(host_idx as i32);
+        app.set_audio_devices(ModelRc::from(Rc::new(VecModel::from(device_names))));
+        app.set_audio_device(device_idx as i32);
+    }
+
+    fn save_audio_output(&self, host: String, device: String) {
+        {
+            let mut st = self.st.borrow_mut();
+            st.cfg.audio_host = host.clone();
+            st.cfg.audio_device = device.clone();
+            st.cfg.save();
+        }
+        self.player.send(Cmd::Output { host, device });
+        self.apply_audio_outputs();
+    }
+
 
     pub(super) fn like(self: &Rc<Self>, t: Track) {
         let Some(net) = self.st.borrow().net.clone() else { return };
@@ -670,6 +715,37 @@ pub(super) fn bind(app: &App, player: &Player) {
             c.apply_eq();
         })
     });
+    app.on_refresh_audio_outputs(|| with_ctx(|c| c.apply_audio_outputs()));
+    app.on_set_audio_host(|i| {
+        with_ctx(|c| {
+            if i <= 0 {
+                c.save_audio_output(String::new(), String::new());
+                return;
+            }
+            let hosts = yamusic_core::audio::devices::hosts();
+            let Some(host) = hosts.get(i as usize - 1) else { return };
+            let list = yamusic_core::audio::devices::devices(&host.id);
+            let saved = c.st.borrow().cfg.audio_device.clone();
+            let device = if c.st.borrow().cfg.audio_host == host.id {
+                list.iter().find(|d| d.id == saved).or_else(|| list.first())
+            } else {
+                list.first()
+            };
+            let Some(device) = device else { return };
+            c.save_audio_output(host.id.clone(), device.id.clone());
+        })
+    });
+    app.on_set_audio_device(|i| {
+        with_ctx(|c| {
+            let host = c.st.borrow().cfg.audio_host.clone();
+            if host.is_empty() {
+                return;
+            }
+            let list = yamusic_core::audio::devices::devices(&host);
+            let Some(device) = list.get(i.max(0) as usize) else { return };
+            c.save_audio_output(host, device.id.clone());
+        })
+    });
     app.on_eq_toggle(|| {
         with_ctx(|c| {
             let on = !c.st.borrow().cfg.eq_on;
@@ -757,5 +833,8 @@ pub(super) fn bind(app: &App, player: &Player) {
     app.set_eq_presets(ModelRc::from(Rc::new(VecModel::from(
         yamusic_core::audio::eq::PRESETS.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>(),
     ))));
-    with_ctx(|c| c.apply_eq());
+    with_ctx(|c| {
+        c.apply_eq();
+        c.apply_audio_outputs();
+    });
 }

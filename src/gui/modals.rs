@@ -178,9 +178,12 @@ impl Ctx {
             app.set_lang(l.into());
             ui.global::<T>().set_lang(l.into());
             keys::show(&app);
-            let mut st = self.st.borrow_mut();
-            st.cfg.lang = l.to_string();
-            st.cfg.save();
+            {
+                let mut st = self.st.borrow_mut();
+                st.cfg.lang = l.to_string();
+                st.cfg.save();
+            }
+            self.apply_audio_outputs();
             return;
         }
         if let Some(mode) = id.strip_prefix("theme:") {

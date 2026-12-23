@@ -244,6 +244,7 @@ component LinkText inherits Rectangle {
 }
 
 export component ClassicSettings inherits Rectangle {
+    init => { App.refresh-audio-outputs(); }
     property <length> content-w: min(1280px, self.width - 64px);
     property <length> left: round((self.width - content-w) / 2 / 1px) * 1px;
     property <bool> narrow: content-w < 664px;
@@ -281,6 +282,22 @@ export component ClassicSettings inherits Rectangle {
                     Rectangle { height: 50px; }
                     SwitchItem { title: T.t("Запускать при входе в систему"); on: App.autostart; clicked => { App.setting("autostart"); } }
                     SwitchItem { title: T.t("Высокое качество звука"); on: App.quality >= 2; clicked => { App.set-quality(App.quality >= 2 ? 1 : 2); } }
+                    Rectangle { height: 20px; }
+                    Heading { text: T.t("Устройство вывода"); }
+                    Rectangle { height: 12px; }
+                    Combo {
+                        id: "audio-host";
+                        width: 372px;
+                        options: App.audio-hosts;
+                        selected: App.audio-host;
+                    }
+                    Rectangle { height: 12px; }
+                    Combo {
+                        id: "audio-device";
+                        width: 372px;
+                        options: App.audio-devices;
+                        selected: App.audio-device;
+                    }
                     SwitchItem {
                         title: T.t("Логарифмическая громкость");
                         desc: T.t("Громкость меняется ровнее на слух, тихие уровни настраиваются точнее");

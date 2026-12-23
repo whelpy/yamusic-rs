@@ -58,6 +58,8 @@ pub(super) struct Engine {
     notify: Notify,
     eq: Arc<EqParams>,
     audio: Option<(Output, Sink)>,
+    audio_host: String,
+    audio_device: String,
     fade_out: Arc<FadeOut>,
     fading: Option<Sink>,
     crossfade: Duration,
@@ -116,6 +118,8 @@ impl Engine {
             notify,
             eq,
             audio: None,
+            audio_host: String::new(),
+            audio_device: String::new(),
             #[cfg(windows)]
             out_name: None,
             #[cfg(windows)]
@@ -675,6 +679,7 @@ impl Engine {
             }
             Cmd::AllowExplicit(allow) => self.set_allow_explicit(allow),
             Cmd::Crossfade(over) => self.crossfade = over,
+            Cmd::Output { host, device } => self.set_output(host, device),
             Cmd::Shuffle(on) => {
                 if self.q.set_shuffle(on) {
                     self.publish_queue();

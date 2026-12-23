@@ -18,20 +18,17 @@ use super::{Engine, End};
 /// Имя выхода Windows по умолчанию.
 #[cfg(windows)]
 fn default_output_name() -> Option<String> {
-    use rodio::cpal::traits::HostTrait;
-    use rodio::DeviceTrait;
-    rodio::cpal::default_host().default_output_device()?.name().ok()
+    crate::audio::devices::default_route().map(|(_, id)| id)
 }
 
 /// Многоканальные выходы Windows (виртуальные 7.1 у гарнитур) искажают f32, а i32 играют чисто: cpal#892.
 #[cfg(windows)]
 fn open_surround() -> Option<Output> {
-    use rodio::cpal::traits::HostTrait;
-    use rodio::cpal::SampleFormat;
-    use rodio::DeviceTrait;
-    let dev = rodio::cpal::default_host().default_output_device()?;
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = crate::audio::devices::default_host().ok()?;
+    let dev = host.default_output_device()?;
     let def = dev.default_output_config().ok()?;
-    if def.channels() <= 2 || def.sample_format() == SampleFormat::I32 {
+    if def.channels() <= 2 || def.sample_format() == cpal::SampleFormat::I32 {
         return None;
     }
     let rate = def.sample_rate();
@@ -39,7 +36,7 @@ fn open_surround() -> Option<Output> {
         .supported_output_configs()
         .ok()?
         .find(|c| {
-            c.sample_format() == SampleFormat::I32
+            c.sample_format() == cpal::SampleFormat::I32
                 && c.channels() == def.channels()
                 && c.min_sample_rate() <= rate
                 && rate <= c.max_sample_rate()
@@ -51,14 +48,14 @@ fn open_surround() -> Option<Output> {
 }
 
 /// Только выход по умолчанию: `try_default` при неудаче молча берёт любое другое устройство (#53).
-fn open_output() -> Result<Output, rodio::StreamError> {
-    use rodio::cpal::traits::HostTrait;
+fn open_output(host: &str, device: &str) -> Result<Output, cpal::Error> {
     #[cfg(windows)]
-    if let Some(out) = open_surround() {
-        return Ok(out);
+    if host.is_empty() && device.is_empty() {
+        if let Some(out) = open_surround() {
+            return Ok(out);
+        }
     }
-    let dev = rodio::cpal::default_host().default_output_device().ok_or(rodio::StreamError::NoDevice)?;
-    Output::open(&dev)
+    crate::audio::output::open_route(host, device)
 }
 
 #[cfg(windows)]
@@ -95,9 +92,22 @@ impl Engine {
         Some(sink)
     }
 
+    pub(super) fn set_output(&mut self, host: String, device: String) {
+        if self.audio_host == host && self.audio_device == device {
+            return;
+        }
+        self.audio_host = host;
+        self.audio_device = device;
+        if self.audio.is_none() && !self.loaded {
+            return;
+        }
+        let pos = self.pos();
+        self.reopen_output(pos, true);
+    }
+
     pub(super) fn ensure_audio(&mut self) -> bool {
         if self.audio.is_none() {
-            match open_output() {
+            match open_output(&self.audio_host, &self.audio_device) {
                 Ok(out) => {
                     let sink = out.sink();
                     self.audio = Some((out, sink));
@@ -129,7 +139,7 @@ impl Engine {
     }
 
     /// Источник для звука: эквалайзер, декодирование наперёд и затухание для кроссфейда.
-    pub(super) fn source(&mut self, src: Decoded, fade_in: Duration) -> impl rodio::Source<Item = f32> + Send + 'static {
+    pub(super) fn source(&mut self, src: Decoded, fade_in: Duration) -> impl rodio::Source + Send + 'static {
         self.fade_out = Arc::default();
         let rate = self.audio.as_ref().map_or_else(|| src.sample_rate(), |(out, _)| out.sample_rate());
         let eq = Eq::new(src, self.eq.clone());
@@ -171,6 +181,9 @@ impl Engine {
 
     #[cfg(windows)]
     pub(super) fn check_output(&mut self) {
+        if !self.audio_host.is_empty() || !self.audio_device.is_empty() {
+            return;
+        }
         if self.audio.is_none() || self.out_checked.elapsed() < Duration::from_secs(1) {
             return;
         }

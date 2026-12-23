@@ -50,19 +50,19 @@ cd yamusic-rs
 Debian, Ubuntu, Mint:
 
 ```bash
-sudo apt install build-essential pkg-config libasound2-dev libfontconfig1-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcursor-dev libxi-dev libxrandr-dev
+sudo apt install build-essential pkg-config libasound2-dev libpipewire-0.3-dev libpulse-dev libjack-jackd2-dev libfontconfig1-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcursor-dev libxi-dev libxrandr-dev
 ```
 
 Fedora:
 
 ```bash
-sudo dnf install gcc gcc-c++ make pkgconf-pkg-config alsa-lib-devel fontconfig-devel freetype-devel wayland-devel libxkbcommon-devel libxkbcommon-x11-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel
+sudo dnf install gcc gcc-c++ make pkgconf-pkg-config alsa-lib-devel pipewire-devel pulseaudio-libs-devel jack-audio-connection-kit-devel fontconfig-devel freetype-devel wayland-devel libxkbcommon-devel libxkbcommon-x11-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel
 ```
 
 Arch:
 
 ```bash
-sudo pacman -S --needed base-devel alsa-lib fontconfig freetype2 wayland libxkbcommon libxkbcommon-x11 libx11 libxcursor libxi libxrandr
+sudo pacman -S --needed base-devel alsa-lib libpipewire libpulse jack2 fontconfig freetype2 wayland libxkbcommon libxkbcommon-x11 libx11 libxcursor libxi libxrandr
 ```
 
 Пакеты собираются из готового бинарника: `cargo deb --no-build` ([cargo-deb](https://github.com/kornelski/cargo-deb)),

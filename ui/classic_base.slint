@@ -251,6 +251,10 @@ export component ClassicComboPopup inherits Rectangle {
                             App.account-action("lang:" + root.langs[i]);
                         } else if Classic.combo-id == "eq" {
                             App.eq-select-preset(i);
+                        } else if Classic.combo-id == "audio-host" {
+                            App.set-audio-host(i);
+                        } else if Classic.combo-id == "audio-device" {
+                            App.set-audio-device(i);
                         }
                     }
                 }

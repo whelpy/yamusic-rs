@@ -423,13 +423,90 @@ component QualityItem inherits Rectangle {
     }
 }
 
-// «Настройки звука»: выбор качества и эквалайзер.
-component SoundSettingsContent inherits Rectangle {
-    width: 430px;
-    height: 353px + eq-block.height;
-    property <bool> presets-open;
+component AudioCombo inherits Rectangle {
+    in property <[string]> options;
+    in property <int> selected;
+    in property <bool> open;
+    callback toggle;
+    callback pick(int);
+    height: 48px;
+    border-radius: 24px;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.controls-color-secondary-outline-hovered-stroke : Theme.controls-color-secondary-outline-enabled-stroke;
+    animate border-color { duration: App.motion ? 150ms : 0ms; }
+    Label {
+        x: 20px;
+        width: parent.width - 60px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: options.length > 0 ? options[clamp(selected, 0, options.length - 1)] : "";
+        overflow: elide;
+        font-size: Theme.font-size-label-m;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled-variant;
+    }
+    Icon {
+        x: parent.width - 40px;
+        y: (parent.height - 20px) / 2;
+        source: Icons.arrow-down;
+        size: 20px;
+        colorize: Theme.controls-color-primary-text-enabled-variant;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggle(); }
+    }
+}
+
+component AudioComboList inherits Rectangle {
+    in property <[string]> options;
+    in property <int> selected;
     in property <length> visible-top;
     in property <length> visible-height;
+    in property <length> anchor-y;
+    callback pick(int);
+    property <length> bottom: min(anchor-y - 4px, visible-top + visible-height - 8px);
+    x: 25px;
+    y: bottom - self.height;
+    width: 380px;
+    height: max(0px, min(options.length * 36px + 16px, 240px, bottom - visible-top - 8px));
+    visible: self.height > 16px;
+    border-radius: 16px;
+    background: Theme.background-color-primary-enabled-popover;
+    border-width: 1px;
+    border-color: Theme.outline-color-primary-disabled;
+    drop-shadow-blur: 20px;
+    drop-shadow-color: Theme.dark ? #0000007a : #0000003d;
+    TouchArea { }
+    Flickable {
+        mouse-drag-pan-enabled: false;
+        x: 8px;
+        y: 8px;
+        width: parent.width - 16px;
+        height: max(0px, parent.height - 16px);
+        content-height: options.length * 36px;
+        for p[i] in options: MenuRow {
+            y: i * 36px;
+            width: parent.width;
+            text: p;
+            themed: true;
+            has-icon: false;
+            active: i == selected;
+            clicked => { root.pick(i); }
+        }
+    }
+}
+
+// «Настройки звука»: выбор качества, устройства вывода и эквалайзер.
+component SoundSettingsContent inherits Rectangle {
+    width: 430px;
+    height: 481px + eq-block.height;
+    property <bool> presets-open;
+    property <bool> hosts-open;
+    property <bool> devices-open;
+    in property <length> visible-top;
+    in property <length> visible-height;
+    init => { App.refresh-audio-outputs(); }
 
     Label {
         x: 21px;
@@ -488,7 +565,42 @@ component SoundSettingsContent inherits Rectangle {
 
     Label {
         x: 25px;
-        y: 303px;
+        y: 291px;
+        text: T.t("Устройство вывода");
+        font-size: Theme.font-size-label-l;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled-variant;
+    }
+    host-combo := AudioCombo {
+        x: 25px;
+        y: 315px;
+        width: 380px;
+        options: App.audio-hosts;
+        selected: App.audio-host;
+        open: root.hosts-open;
+        toggle => {
+            root.presets-open = false;
+            root.devices-open = false;
+            root.hosts-open = !root.hosts-open;
+        }
+    }
+    device-combo := AudioCombo {
+        x: 25px;
+        y: 371px;
+        width: 380px;
+        options: App.audio-devices;
+        selected: App.audio-device;
+        open: root.devices-open;
+        toggle => {
+            root.presets-open = false;
+            root.hosts-open = false;
+            root.devices-open = !root.devices-open;
+        }
+    }
+
+    Label {
+        x: 25px;
+        y: 431px;
         text: T.t("Эквалайзер");
         font-size: Theme.font-size-label-l;
         font-weight: 500;
@@ -496,7 +608,7 @@ component SoundSettingsContent inherits Rectangle {
     }
     Rectangle {
         x: 373px;
-        y: 305px;
+        y: 433px;
         width: 32px;
         height: 20px;
         border-radius: 10px;
@@ -514,6 +626,8 @@ component SoundSettingsContent inherits Rectangle {
             mouse-cursor: MouseCursor.pointer;
             clicked => {
                 root.presets-open = false;
+                root.hosts-open = false;
+                root.devices-open = false;
                 App.eq-toggle();
             }
         }
@@ -521,7 +635,7 @@ component SoundSettingsContent inherits Rectangle {
 
     // Как у оригинала: выключенный эквалайзер сворачивается за 0,2 с, окно становится ниже.
     eq-block := Rectangle {
-        y: 325px;
+        y: 453px;
         height: App.eq-on ? 259px : 0;
         clip: true;
         opacity: App.eq-on ? 1 : 0;
@@ -587,8 +701,35 @@ component SoundSettingsContent inherits Rectangle {
             dd-ta := TouchArea {
                 enabled: App.eq-on;
                 mouse-cursor: MouseCursor.pointer;
-                clicked => { root.presets-open = !root.presets-open; }
+                clicked => {
+                    root.hosts-open = false;
+                    root.devices-open = false;
+                    root.presets-open = !root.presets-open;
+                }
             }
+        }
+    }
+
+    if hosts-open: AudioComboList {
+        options: App.audio-hosts;
+        selected: App.audio-host;
+        visible-top: root.visible-top;
+        visible-height: root.visible-height;
+        anchor-y: host-combo.y;
+        pick(i) => {
+            root.hosts-open = false;
+            App.set-audio-host(i);
+        }
+    }
+    if devices-open: AudioComboList {
+        options: App.audio-devices;
+        selected: App.audio-device;
+        visible-top: root.visible-top;
+        visible-height: root.visible-height;
+        anchor-y: device-combo.y;
+        pick(i) => {
+            root.devices-open = false;
+            App.set-audio-device(i);
         }
     }
 

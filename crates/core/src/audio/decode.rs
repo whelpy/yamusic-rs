@@ -140,7 +140,7 @@ impl Iterator for Decoded {
 }
 
 impl Source for Decoded {
-    fn current_frame_len(&self) -> Option<usize> {
+    fn current_span_len(&self) -> Option<usize> {
         Some(self.buffer.len().saturating_sub(self.at).max(1))
     }
 

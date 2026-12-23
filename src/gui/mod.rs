@@ -194,6 +194,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         player.send(Cmd::Loudness(Loudness::Decibels));
     }
     player.send(Cmd::Crossfade(cfg.crossfade()));
+    player.send(Cmd::Output { host: cfg.audio_host.clone(), device: cfg.audio_device.clone() });
     if let Some(t) = cfg.token.clone() {
         player.send(Cmd::Login(t));
     }

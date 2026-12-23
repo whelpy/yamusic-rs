@@ -23,7 +23,7 @@ fn next_track_does_not_inherit_the_finished_sinks_position() {
     use crate::player::engine::output::prepare_sink;
 
     // Дочитываем 1:41 без звуковой карты и без ожидания в реальном времени.
-    let (mut sink, mut audio) = Sink::new_idle();
+    let (mut sink, mut audio) = Sink::new();
     sink.append(SamplesBuffer::new(1, 1000, vec![0.0_f32; 101_000]));
     for _ in 0..102_000 {
         if sink.empty() {
@@ -36,7 +36,7 @@ fn next_track_does_not_inherit_the_finished_sinks_position() {
 
     let mut next_audio = None;
     prepare_sink(&mut sink, || {
-        let (next, output) = Sink::new_idle();
+        let (next, output) = Sink::new();
         next_audio = Some(output);
         next
     });
@@ -81,7 +81,7 @@ fn transition_publishes_one_consistent_snapshot_before_the_mixer_reads() {
         let (session, updates, _events) = Session::channel();
         e.ynison.session = Some(session);
         let (out, _mixer) = Output::for_test();
-        let (sink, mut samples) = Sink::new_idle();
+        let (sink, mut samples) = Sink::new();
         sink.append(SamplesBuffer::new(1, 1000, vec![0.0_f32; 110_544]));
         let fade = mode == Mode::Crossfade;
         for _ in 0..if fade { 109_000 } else { 111_000 } {

@@ -2,6 +2,7 @@
 
 pub mod ahead;
 pub mod decode;
+pub mod devices;
 pub mod eq;
 pub mod fade;
 pub mod flac;
