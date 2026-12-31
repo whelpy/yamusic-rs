@@ -2,7 +2,8 @@
 # Собирает APK для arm64-v8a без Gradle, как android/build.ps1, но на Linux (для CI).
 # Нужны ANDROID_HOME (SDK с NDK, build-tools и platforms) и JAVA_HOME.
 # Подпись: ключ из ANDROID_KEYSTORE (base64), ANDROID_KEYSTORE_PASSWORD и ANDROID_KEY_ALIAS.
-# Без них APK подписывается временным отладочным ключом: такой годится только для проверки.
+# Без них APK подписывается отладочным ключом из ~/.android/debug.keystore, как android/build.ps1.
+# Такой годится только для проверки, зато повторная установка не требует удаления приложения.
 # Результат: target/apk/yamusic-rs-arm64-v8a.apk.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -62,10 +63,13 @@ if [ -n "${ANDROID_KEYSTORE:-}" ]; then
   "$BT/apksigner" sign $SIGN --ks "$KS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --ks-key-alias "$ANDROID_KEY_ALIAS" --out "$APK" "$OUT/aligned.apk"
   rm -f "$KS"
 else
-  echo "::warning::Нет ключа выпуска: APK подписан временным ключом, в релиз он не годится"
-  KS="$OUT/debug.keystore"
-  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KS" -storepass android -alias debug -keypass android \
-    -dname 'CN=Debug' -keyalg RSA -keysize 2048 -validity 30 >/dev/null
+  echo "::warning::Нет ключа выпуска: APK подписан отладочным ключом, в релиз он не годится"
+  KS="${ANDROID_USER_HOME:-$HOME/.android}/debug.keystore"
+  if [ ! -f "$KS" ]; then
+    mkdir -p "$(dirname "$KS")"
+    "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KS" -storepass android -alias androiddebugkey -keypass android \
+      -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000 >/dev/null
+  fi
   "$BT/apksigner" sign $SIGN --ks "$KS" --ks-pass pass:android --out "$APK" "$OUT/aligned.apk"
 fi
 "$BT/apksigner" verify "$APK"
