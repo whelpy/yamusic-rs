@@ -64,6 +64,19 @@ pub(super) fn player_tint(c: [u8; 3]) -> Color {
     from_hsl(h, s, 20.0)
 }
 
+/// Заголовок источника в «Моей волне» и признак показа плашки контекста со сбросом.
+pub(super) fn source_label(source: &Source) -> (String, bool) {
+    let title = match source {
+        Source::Wave => return ("Моя волна".to_string(), false),
+        Source::Seed { header, title, .. } if title.trim().is_empty() => header.trim().to_string(),
+        Source::Seed { header, title, .. } if header == "Моя волна" || header.trim().is_empty() => title.trim().to_string(),
+        Source::Seed { header, title, .. } => format!("{} «{}»", header.trim(), title.trim()),
+        Source::List { title, .. } => title.trim().to_string(),
+    };
+    let context = !title.is_empty();
+    (title, context)
+}
+
 impl Ctx {
     pub(super) fn toast(self: &Rc<Self>, msg: impl Into<String>) {
         let ui = self.ui();
@@ -104,14 +117,21 @@ impl Ctx {
         let app = ui.global::<App>();
 
         if let Status::Failed(e) = &s.status {
-            // Токен отозван или истёк — обратно на экран входа.
-            if self.st.borrow().net.is_none() && e.contains("токен") && !app.get_logged_out() {
-                self.st.borrow_mut().cfg.forget_token();
-                self.st.borrow().cfg.save();
-                self.login_start();
+            if yamusic_core::api::is_auth_error(e) {
+                self.handle_auth_expired();
             } else if app.get_toast().is_empty() && !app.get_logged_out() {
                 self.toast(e.clone());
             }
+        }
+        let net_auth_failed = self.st.borrow().net.as_ref().is_some_and(Net::take_auth_failed);
+        if net_auth_failed {
+            self.handle_auth_expired();
+        }
+        let need_refresh_check = !app.get_logged_out()
+            && s.status == Status::Ready
+            && self.st.borrow().last_refresh_check.is_none_or(|at| at.elapsed() >= Duration::from_secs(6 * 3600));
+        if need_refresh_check {
+            self.refresh_token_if_needed();
         }
         if app.get_page() == Page::Settings {
             app.set_discord_status(self.platform.discord_status().into());
@@ -151,13 +171,7 @@ impl Ctx {
         app.set_is_wave(s.source.station().is_some());
         app.set_nonmusic(s.track.as_ref().is_some_and(Track::is_nonmusic));
         // Обычная «Моя волна» подписана просто; всё остальное — «челка» со сбросом.
-        let (source_title, context) = match &s.source {
-            Source::Wave => ("Моя волна".to_string(), false),
-            Source::Seed { header, title, .. } if title.is_empty() => (header.clone(), true),
-            Source::Seed { header, title, .. } if header == "Моя волна" => (title.clone(), true),
-            Source::Seed { header, title, .. } => (format!("{header} «{title}»"), true),
-            Source::List { title, .. } => (title.clone(), true),
-        };
+        let (source_title, context) = source_label(&s.source);
         app.set_source_title(source_title.into());
         app.set_wave_context(context);
         self.sync_wave_menu(&s.source);
@@ -224,6 +238,7 @@ impl Ctx {
             }
             self.update_artist_current();
             self.update_likes_current();
+            self.update_history_current();
             app.set_cover(Image::default());
             if let Some(url) = t.cover_url(self.size_for(96.0)) {
                 let weak = self.ui.clone();
@@ -280,6 +295,7 @@ impl Ctx {
         let weak = self.ui.clone();
         let api = net.api.clone();
         let uid = uid.to_string();
+        let auth_gen = self.st.borrow().auth_gen;
         std::thread::spawn(move || {
             let about = api.about();
             let pins = api.pins();
@@ -292,6 +308,9 @@ impl Ctx {
             let likes_private = settings.as_ref().and_then(|v| v.get("userMusicVisibility").and_then(|s| s.as_str())).map(|s| s == "private");
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
+                    if c.st.borrow().auth_gen != auth_gen {
+                        return;
+                    }
                     let Some(ui) = weak.upgrade() else { return };
                     let app = ui.global::<App>();
                     match about {
@@ -363,6 +382,7 @@ impl Ctx {
         app.set_list_source(list);
         app.set_ar_source(artist);
         self.update_chart_current();
+        self.update_history_current();
     }
 
     /// Предупредить один раз за сессию, если нет подписки Яндекс Плюс.
@@ -779,4 +799,30 @@ pub(super) fn bind(app: &App, player: &Player) {
 fn classic_hq_maps_to_excellent_without_changing_modern() {
     assert_eq!([0, 1, 2].map(|q| quality_value(true, q)), [2, 1, 0]);
     assert_eq!([0, 1, 2].map(|q| quality_value(false, q)), [0, 1, 2]);
+}
+
+#[cfg(test)]
+#[test]
+fn source_label_hides_empty_context_pill() {
+    assert_eq!(source_label(&Source::Wave), ("Моя волна".into(), false));
+    assert_eq!(
+        source_label(&Source::Seed { station: "artist:1".into(), header: "Моя волна по исполнителю".into(), title: "onda andar".into() }),
+        ("Моя волна по исполнителю «onda andar»".into(), true)
+    );
+    assert_eq!(
+        source_label(&Source::Seed { station: "mood:calm".into(), header: "Моя волна".into(), title: "Спокойная".into() }),
+        ("Спокойная".into(), true)
+    );
+    assert_eq!(
+        source_label(&Source::List { kind: ListKind::Playlist, id: "1:2".into(), title: "Избранное".into() }),
+        ("Избранное".into(), true)
+    );
+    assert_eq!(
+        source_label(&Source::List { kind: ListKind::Playlist, id: "1:2".into(), title: String::new() }),
+        (String::new(), false)
+    );
+    assert_eq!(
+        source_label(&Source::Seed { station: "x".into(), header: String::new(), title: String::new() }),
+        (String::new(), false)
+    );
 }
