@@ -14,7 +14,9 @@ pub fn init(app: &AndroidApp) {
 }
 
 fn files_dir() -> PathBuf {
-    APP.get().and_then(|a| a.internal_data_path()).unwrap_or_else(|| PathBuf::from("/data/local/tmp"))
+    APP.get()
+        .and_then(|a| a.internal_data_path())
+        .unwrap_or_else(|| PathBuf::from("/data/local/tmp"))
 }
 
 /// Папка настроек: личная папка приложения, другим приложениям её не прочесть.
@@ -33,7 +35,12 @@ pub fn default_liked_dir() -> PathBuf {
     with_env(|env, activity| {
         let class = load_class(env, activity, "io.github.spolzermod.yamusicrs.LikedStore")?;
         let path = env
-            .call_static_method(JClass::from(class), "defaultDir", "(Landroid/app/Activity;)Ljava/lang/String;", &[JValue::Object(activity)])?
+            .call_static_method(
+                JClass::from(class),
+                "defaultDir",
+                "(Landroid/app/Activity;)Ljava/lang/String;",
+                &[JValue::Object(activity)],
+            )?
             .l()?;
         java_string(env, path)
     })
@@ -49,13 +56,28 @@ pub fn pick_liked_folder() {
     });
 }
 
-pub fn take_picked_folder() -> Option<String> {
-    with_env(|env, activity| {
-        let class = load_class(env, activity, "io.github.spolzermod.yamusicrs.MainActivity")?;
-        let uri = env.call_static_method(JClass::from(class), "takePickedFolder", "()Ljava/lang/String;", &[])?.l()?;
-        java_string(env, uri)
-    })
-    .filter(|s| !s.is_empty())
+/// Папка выбрана в системном диалоге: Java зовёт это из `onActivityResult`.
+#[no_mangle]
+pub extern "system" fn Java_io_github_spolzermod_yamusicrs_MainActivity_nativeFolderPicked(
+    mut env: JNIEnv,
+    _class: JClass,
+    uri: JString,
+) {
+    let uri = env
+        .get_string(&uri)
+        .ok()
+        .map(String::from)
+        .unwrap_or_default();
+    crate::liked_cache::folder_picked(uri);
+    let _ = slint::invoke_from_event_loop(|| {
+        if crate::liked_cache::take_picked_folder() {
+            if let Some(ui) = crate::UI.get().and_then(|w| w.upgrade()) {
+                use slint::ComponentHandle;
+                ui.global::<crate::Prof>()
+                    .set_cache_path(crate::liked_cache::display_path().into());
+            }
+        }
+    });
 }
 
 pub fn liked_folder_label(uri: &str) -> String {
@@ -76,30 +98,43 @@ pub fn liked_folder_label(uri: &str) -> String {
     .unwrap_or_else(|| uri.to_string())
 }
 
-pub fn saf_exists(uri: &str, stem: &str) -> bool {
-    with_env(|env, activity| {
+pub fn saf_list(uri: &str) -> std::collections::HashMap<String, String> {
+    let text = with_env(|env, activity| {
         let class = load_class(env, activity, "io.github.spolzermod.yamusicrs.LikedStore")?;
-        let (u, s) = (env.new_string(uri)?, env.new_string(stem)?);
-        env.call_static_method(
-            JClass::from(class),
-            "exists",
-            "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)Z",
-            &[JValue::Object(activity), JValue::Object(&u), JValue::Object(&s)],
-        )?
-        .z()
+        let u = env.new_string(uri)?;
+        let names = env
+            .call_static_method(
+                JClass::from(class),
+                "listNames",
+                "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(activity), JValue::Object(&u)],
+            )?
+            .l()?;
+        java_string(env, names)
     })
-    .unwrap_or(false)
+    .unwrap_or_default();
+    let mut map = std::collections::HashMap::new();
+    for name in text.lines() {
+        if let Some((stem, ext)) = name.rsplit_once('.') {
+            map.insert(stem.to_string(), ext.to_string());
+        }
+    }
+    map
 }
 
-pub fn saf_open_read(uri: &str, stem: &str) -> Option<std::fs::File> {
+pub fn saf_open_read(uri: &str, name: &str) -> Option<std::fs::File> {
     let fd = with_env(|env, activity| {
         let class = load_class(env, activity, "io.github.spolzermod.yamusicrs.LikedStore")?;
-        let (u, s) = (env.new_string(uri)?, env.new_string(stem)?);
+        let (u, s) = (env.new_string(uri)?, env.new_string(name)?);
         env.call_static_method(
             JClass::from(class),
             "openReadFd",
             "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)I",
-            &[JValue::Object(activity), JValue::Object(&u), JValue::Object(&s)],
+            &[
+                JValue::Object(activity),
+                JValue::Object(&u),
+                JValue::Object(&s),
+            ],
         )?
         .i()
     })?;
@@ -118,7 +153,25 @@ pub fn saf_delete(uri: &str, stem: &str) {
             JClass::from(class),
             "deleteStem",
             "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)Z",
-            &[JValue::Object(activity), JValue::Object(&u), JValue::Object(&s)],
+            &[
+                JValue::Object(activity),
+                JValue::Object(&u),
+                JValue::Object(&s),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+pub fn saf_clear(uri: &str) {
+    with_env(|env, activity| {
+        let class = load_class(env, activity, "io.github.spolzermod.yamusicrs.LikedStore")?;
+        let u = env.new_string(uri)?;
+        env.call_static_method(
+            JClass::from(class),
+            "clear",
+            "(Landroid/app/Activity;Ljava/lang/String;)V",
+            &[JValue::Object(activity), JValue::Object(&u)],
         )?;
         Ok(())
     });
@@ -127,22 +180,43 @@ pub fn saf_delete(uri: &str, stem: &str) {
 pub fn saf_import(uri: &str, name: &str, src: &std::path::Path) -> bool {
     with_env(|env, activity| {
         let class = load_class(env, activity, "io.github.spolzermod.yamusicrs.LikedStore")?;
-        let (u, n, p) = (env.new_string(uri)?, env.new_string(name)?, env.new_string(src.to_string_lossy())?);
+        let (u, n, p) = (
+            env.new_string(uri)?,
+            env.new_string(name)?,
+            env.new_string(src.to_string_lossy())?,
+        );
         env.call_static_method(
             JClass::from(class),
             "importFile",
             "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
-            &[JValue::Object(activity), JValue::Object(&u), JValue::Object(&n), JValue::Object(&p)],
+            &[
+                JValue::Object(activity),
+                JValue::Object(&u),
+                JValue::Object(&n),
+                JValue::Object(&p),
+            ],
         )?
         .z()
     })
     .unwrap_or(false)
 }
 
-fn load_class<'a>(env: &mut JNIEnv<'a>, activity: &JObject, name: &str) -> jni::errors::Result<JObject<'a>> {
-    let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+fn load_class<'a>(
+    env: &mut JNIEnv<'a>,
+    activity: &JObject,
+    name: &str,
+) -> jni::errors::Result<JObject<'a>> {
+    let loader = env
+        .call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+        .l()?;
     let class_name = env.new_string(name)?;
-    env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&class_name)])?.l()
+    env.call_method(
+        &loader,
+        "loadClass",
+        "(Ljava/lang/String;)Ljava/lang/Class;",
+        &[JValue::Object(&class_name)],
+    )?
+    .l()
 }
 
 /// Частота, на которой микширует выход телефона (`PROPERTY_OUTPUT_SAMPLE_RATE`).
@@ -151,11 +225,21 @@ pub fn output_sample_rate() -> Option<u32> {
     let text = with_env(|env, activity| {
         let service = env.new_string("audio")?;
         let manager = env
-            .call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&service)])?
+            .call_method(
+                activity,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[JValue::Object(&service)],
+            )?
             .l()?;
         let key = env.new_string("android.media.property.OUTPUT_SAMPLE_RATE")?;
         let value = env
-            .call_method(&manager, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", &[JValue::Object(&key)])?
+            .call_method(
+                &manager,
+                "getProperty",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&key)],
+            )?
             .l()?;
         if value.as_raw().is_null() {
             return Ok(String::new());
@@ -169,18 +253,27 @@ pub fn output_sample_rate() -> Option<u32> {
 /// Модель телефона: Яндекс показывает её в списке устройств аккаунта.
 pub fn hostname() -> Option<String> {
     with_env(|env, _| {
-        let model = env.get_static_field("android/os/Build", "MODEL", "Ljava/lang/String;")?.l()?;
+        let model = env
+            .get_static_field("android/os/Build", "MODEL", "Ljava/lang/String;")?
+            .l()?;
         java_string(env, model)
     })
 }
 
 /// Открыть адрес в браузере.
 pub fn open_url(url: &str) {
-    let Some(url) = yamusic_core::api::client::browser_url(url) else { return };
+    let Some(url) = yamusic_core::api::client::browser_url(url) else {
+        return;
+    };
     let ok = with_env(|env, activity| {
         let text = env.new_string(&url)?;
         let uri = env
-            .call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::Object(&text)])?
+            .call_static_method(
+                "android/net/Uri",
+                "parse",
+                "(Ljava/lang/String;)Landroid/net/Uri;",
+                &[JValue::Object(&text)],
+            )?
             .l()?;
         let action = env.new_string("android.intent.action.VIEW")?;
         let intent = env.new_object(
@@ -189,8 +282,18 @@ pub fn open_url(url: &str) {
             &[JValue::Object(&action), JValue::Object(&uri)],
         )?;
         const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
-        env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)])?;
-        env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
+        env.call_method(
+            &intent,
+            "addFlags",
+            "(I)Landroid/content/Intent;",
+            &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)],
+        )?;
+        env.call_method(
+            activity,
+            "startActivity",
+            "(Landroid/content/Intent;)V",
+            &[JValue::Object(&intent)],
+        )?;
         Ok(())
     });
     if ok.is_none() {
@@ -202,9 +305,18 @@ pub fn open_url(url: &str) {
 pub fn share(text: &str) {
     let ok = with_env(|env, activity| {
         let action = env.new_string("android.intent.action.SEND")?;
-        let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[JValue::Object(&action)])?;
+        let intent = env.new_object(
+            "android/content/Intent",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&action)],
+        )?;
         let mime = env.new_string("text/plain")?;
-        env.call_method(&intent, "setType", "(Ljava/lang/String;)Landroid/content/Intent;", &[JValue::Object(&mime)])?;
+        env.call_method(
+            &intent,
+            "setType",
+            "(Ljava/lang/String;)Landroid/content/Intent;",
+            &[JValue::Object(&mime)],
+        )?;
         let key = env.new_string("android.intent.extra.TEXT")?;
         let value = env.new_string(text)?;
         env.call_method(
@@ -221,7 +333,12 @@ pub fn share(text: &str) {
                 &[JValue::Object(&intent), JValue::Object(&JObject::null())],
             )?
             .l()?;
-        env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&chooser)])?;
+        env.call_method(
+            activity,
+            "startActivity",
+            "(Landroid/content/Intent;)V",
+            &[JValue::Object(&chooser)],
+        )?;
         Ok(())
     });
     if ok.is_none() {
@@ -232,7 +349,14 @@ pub fn share(text: &str) {
 /// Путь к APK установленного приложения. Без `<queries>` в манифесте Android 11+ его не покажет.
 pub fn package_path(package: &str) -> Option<PathBuf> {
     with_env(|env, activity| {
-        let pm = env.call_method(activity, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?.l()?;
+        let pm = env
+            .call_method(
+                activity,
+                "getPackageManager",
+                "()Landroid/content/pm/PackageManager;",
+                &[],
+            )?
+            .l()?;
         let name = env.new_string(package)?;
         let info = env
             .call_method(
@@ -242,7 +366,9 @@ pub fn package_path(package: &str) -> Option<PathBuf> {
                 &[JValue::Object(&name), JValue::Int(0)],
             )?
             .l()?;
-        let dir = env.get_field(&info, "sourceDir", "Ljava/lang/String;")?.l()?;
+        let dir = env
+            .get_field(&info, "sourceDir", "Ljava/lang/String;")?
+            .l()?;
         java_string(env, dir)
     })
     .map(PathBuf::from)
@@ -251,7 +377,13 @@ pub fn package_path(package: &str) -> Option<PathBuf> {
 /// Общая папка «Музыка» во внешней памяти.
 pub fn music_dir() -> Option<PathBuf> {
     with_env(|env, _| {
-        let kind = env.get_static_field("android/os/Environment", "DIRECTORY_MUSIC", "Ljava/lang/String;")?.l()?;
+        let kind = env
+            .get_static_field(
+                "android/os/Environment",
+                "DIRECTORY_MUSIC",
+                "Ljava/lang/String;",
+            )?
+            .l()?;
         let dir = env
             .call_static_method(
                 "android/os/Environment",
@@ -260,7 +392,9 @@ pub fn music_dir() -> Option<PathBuf> {
                 &[JValue::Object(&kind)],
             )?
             .l()?;
-        let path = env.call_method(&dir, "getAbsolutePath", "()Ljava/lang/String;", &[])?.l()?;
+        let path = env
+            .call_method(&dir, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+            .l()?;
         java_string(env, path)
     })
     .map(PathBuf::from)
@@ -285,15 +419,30 @@ pub fn scan_file(path: &std::path::Path) {
 /// Можно ли писать в «Музыку». До Android 10 включительно на это нужно разрешение: спросим его.
 pub fn storage_permission() -> bool {
     with_env(|env, activity| {
-        let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+        let sdk = env
+            .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?
+            .i()?;
         if sdk > 29 {
             return Ok(true);
         }
         let perm = env.new_string("android.permission.WRITE_EXTERNAL_STORAGE")?;
-        let granted = env.call_method(activity, "checkSelfPermission", "(Ljava/lang/String;)I", &[JValue::Object(&perm)])?.i()? == 0;
+        let granted = env
+            .call_method(
+                activity,
+                "checkSelfPermission",
+                "(Ljava/lang/String;)I",
+                &[JValue::Object(&perm)],
+            )?
+            .i()?
+            == 0;
         if !granted {
             let perms = env.new_object_array(1, "java/lang/String", &perm)?;
-            env.call_method(activity, "requestPermissions", "([Ljava/lang/String;I)V", &[JValue::Object(&perms), JValue::Int(1)])?;
+            env.call_method(
+                activity,
+                "requestPermissions",
+                "([Ljava/lang/String;I)V",
+                &[JValue::Object(&perms), JValue::Int(1)],
+            )?;
         }
         Ok(granted)
     })
@@ -303,8 +452,22 @@ pub fn storage_permission() -> bool {
 /// Включена ли тёмная тема системы.
 pub fn night_mode() -> bool {
     with_env(|env, activity| {
-        let res = env.call_method(activity, "getResources", "()Landroid/content/res/Resources;", &[])?.l()?;
-        let conf = env.call_method(&res, "getConfiguration", "()Landroid/content/res/Configuration;", &[])?.l()?;
+        let res = env
+            .call_method(
+                activity,
+                "getResources",
+                "()Landroid/content/res/Resources;",
+                &[],
+            )?
+            .l()?;
+        let conf = env
+            .call_method(
+                &res,
+                "getConfiguration",
+                "()Landroid/content/res/Configuration;",
+                &[],
+            )?
+            .l()?;
         // UI_MODE_NIGHT_MASK и UI_MODE_NIGHT_YES.
         Ok(env.get_field(&conf, "uiMode", "I")?.i()? & 0x30 == 0x20)
     })
@@ -314,10 +477,24 @@ pub fn night_mode() -> bool {
 /// Тёмные значки статус-бара и навигации над светлым экраном (#254).
 pub fn set_light_bars(light: bool) {
     with_env(|env, activity| {
-        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let loader = env
+            .call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+            .l()?;
         let name = env.new_string("io.github.spolzermod.yamusicrs.SystemBars")?;
-        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
-        env.call_static_method(JClass::from(class), "setLight", "(Landroid/app/Activity;Z)V", &[JValue::Object(activity), JValue::Bool(light.into())])?;
+        let class = env
+            .call_method(
+                &loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(&name)],
+            )?
+            .l()?;
+        env.call_static_method(
+            JClass::from(class),
+            "setLight",
+            "(Landroid/app/Activity;Z)V",
+            &[JValue::Object(activity), JValue::Bool(light.into())],
+        )?;
         Ok(())
     });
 }
@@ -325,15 +502,36 @@ pub fn set_light_bars(light: bool) {
 /// Высота статус-бара в dp.
 pub fn status_bar_height() -> Option<f32> {
     with_env(|env, activity| {
-        let res = env.call_method(activity, "getResources", "()Landroid/content/res/Resources;", &[])?.l()?;
+        let res = env
+            .call_method(
+                activity,
+                "getResources",
+                "()Landroid/content/res/Resources;",
+                &[],
+            )?
+            .l()?;
         let name = env.new_string("status_bar_height")?;
         let kind = env.new_string("dimen")?;
         let package = env.new_string("android")?;
         let id = env
-            .call_method(&res, "getIdentifier", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", &[(&name).into(), (&kind).into(), (&package).into()])?
+            .call_method(
+                &res,
+                "getIdentifier",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+                &[(&name).into(), (&kind).into(), (&package).into()],
+            )?
             .i()?;
-        let px = env.call_method(&res, "getDimensionPixelSize", "(I)I", &[id.into()])?.i()?;
-        let metrics = env.call_method(&res, "getDisplayMetrics", "()Landroid/util/DisplayMetrics;", &[])?.l()?;
+        let px = env
+            .call_method(&res, "getDimensionPixelSize", "(I)I", &[id.into()])?
+            .i()?;
+        let metrics = env
+            .call_method(
+                &res,
+                "getDisplayMetrics",
+                "()Landroid/util/DisplayMetrics;",
+                &[],
+            )?
+            .l()?;
         let density = env.get_field(&metrics, "density", "F")?.f()?;
         Ok(px as f32 / density)
     })
@@ -344,7 +542,9 @@ fn java_string(env: &mut JNIEnv, obj: JObject) -> jni::errors::Result<String> {
 }
 
 /// Вызов Java из любого потока. Исключение Java гасится и превращается в None.
-pub(crate) fn with_env<T>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>) -> Option<T> {
+pub(crate) fn with_env<T>(
+    f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>,
+) -> Option<T> {
     let app = APP.get()?;
     // SAFETY: указатели на JavaVM и активити живут, пока жив процесс приложения.
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;

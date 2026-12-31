@@ -359,6 +359,26 @@ export component ClassicSettings inherits Rectangle {
                         on: App.download-flac;
                         clicked => { App.setting("download-flac"); }
                     }
+                    SwitchItem {
+                        title: T.t("Не хранить временные треки на диске");
+                        desc: T.t("Текущий трек и следующий хранятся в оперативной памяти");
+                        on: App.no-disk-cache;
+                        clicked => { App.setting("no-disk-cache"); }
+                    }
+                    SwitchItem {
+                        title: T.t("Кешировать любимые треки");
+                        desc: T.t("Любимые треки сохраняются при прослушивании и лайке и потом играют с диска");
+                        on: App.cache-liked;
+                        clicked => { App.setting("cache-liked"); }
+                    }
+                    if App.cache-liked: VerticalLayout {
+                        RoundAction { text: T.t("Папка для кэша"); clicked => { App.setting("cache-liked-dir"); } }
+                        Rectangle { height: 14px; }
+                        HorizontalLayout { alignment: start; Note { text: App.cache-liked-dir; } }
+                        Rectangle { height: 20px; }
+                    }
+                    RoundAction { text: T.t("Очистить кэш любимых треков"); clicked => { App.setting("cache-liked-clear"); } }
+                    Rectangle { height: 20px; }
                     SwitchItem { title: T.t("Анимации интерфейса"); on: App.motion; clicked => { App.setting(App.motion ? "mode:lite" : "mode:smooth"); } }
                     RoundAction { text: T.t("Очистить память"); clicked => { App.setting("clear"); } }
                 }

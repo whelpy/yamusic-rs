@@ -106,21 +106,22 @@ impl Engine {
         }
     }
 
-    /// Текущий докачанный трек копируется из буфера; иначе оболочка качает или удаляет файл.
-    fn cache_after_like(&self, t: &Track, liked: bool) {
+    /// Докачанный буфер именно этого трека копируется в кэш; иначе оболочка качает или удаляет файл.
+    pub(super) fn cache_after_like(&self, t: &Track, liked: bool) {
         if liked {
-            let current = self.q.current.as_ref().is_some_and(|c| c.id == t.id);
-            let prefetch = self.prefetch.as_ref().is_some_and(|(key, _)| key.id == t.id)
-                || self.prefetching.as_ref().is_some_and(|key| key.id == t.id);
-            if current || prefetch {
+            if self.q.current.as_ref().is_some_and(|c| c.id == t.id) {
                 if let Some(buf) = &self.current_buf {
                     crate::data::liked_cache::maybe_store(&t.id, buf);
                 }
-                if let Some((key, (buf, _, _))) = &self.prefetch {
-                    if key.id == t.id {
-                        crate::data::liked_cache::maybe_store(&t.id, buf);
-                    }
+                return;
+            }
+            if let Some((key, (buf, _, _))) = &self.prefetch {
+                if key.id == t.id {
+                    crate::data::liked_cache::maybe_store(&t.id, buf);
+                    return;
                 }
+            }
+            if self.prefetching.as_ref().is_some_and(|key| key.id == t.id) {
                 return;
             }
         }

@@ -188,6 +188,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     start_updates(&ui);
 
     yamusic_core::api::ALLOW_EXPLICIT.store(cfg.allow_explicit, Ordering::Relaxed);
+    yamusic_core::api::QUALITY.store(cfg.quality, Ordering::Relaxed);
+    yamusic_core::audio::stream::set_in_ram(cfg.no_disk_cache);
+    yamusic_core::data::liked_store::start();
     let player = Player::spawn(notifier());
     player.send(Cmd::Volume(cfg.volume));
     if cfg.log_volume {
@@ -228,6 +231,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_translations(crate::i18n::available());
     app.set_download_dir(music_dir(&cfg).display().to_string().into());
     app.set_download_flac(cfg.download_flac);
+    app.set_no_disk_cache(cfg.no_disk_cache);
+    app.set_cache_liked(cfg.cache_liked);
+    app.set_cache_liked_dir(yamusic_core::data::liked_store::display_path().into());
     keys::init(&app, &cfg.hotkeys);
     app.set_log_volume(cfg.log_volume);
     app.set_wave_motion(cfg.wave_motion);

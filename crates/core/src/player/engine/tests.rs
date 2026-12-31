@@ -21,8 +21,11 @@ fn failed_download_does_not_finish_or_repeat_the_track() {
     }
 }
 
+static LIKED_CACHE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn liked_cache_opens_without_network() {
+    let _guard = LIKED_CACHE_TEST.lock().unwrap();
     use crate::data::liked_cache::{self, LikedCache};
     use std::fs::File;
     use std::sync::Arc;
@@ -39,6 +42,9 @@ fn liked_cache_opens_without_network() {
             Ok(())
         }
         fn liked_changed(&self, _: crate::api::Track, _: bool, _: Option<crate::api::Api>) {}
+        fn remove(&self, id: &str) {
+            let _ = std::fs::remove_file(self.0.join(format!("{id}.mp3")));
+        }
     }
 
     let dir = std::env::temp_dir().join(format!("yamusic-liked-{}", std::process::id()));
@@ -54,6 +60,75 @@ fn liked_cache_opens_without_network() {
     assert_eq!(label, "кэш");
     assert!(buf.finished_ok());
     assert!(decoder.next().is_some());
+}
+
+#[test]
+fn liking_prefetch_stores_prefetch_buffer_not_current() {
+    let _guard = LIKED_CACHE_TEST.lock().unwrap();
+    use crate::data::liked_cache::{self, LikedCache};
+    use std::fs::File;
+    use std::sync::{Arc, Mutex};
+
+    struct Record(Mutex<Vec<(String, u64)>>);
+    impl LikedCache for Record {
+        fn open(&self, _: &str) -> Option<File> {
+            None
+        }
+        fn contains(&self, _: &str) -> bool {
+            false
+        }
+        fn store_buf(&self, id: &str, buf: &Buf) -> Result<(), String> {
+            let tmp = tempfile_len(buf)?;
+            self.0.lock().unwrap().push((id.to_string(), tmp));
+            Ok(())
+        }
+        fn liked_changed(&self, _: crate::api::Track, _: bool, _: Option<crate::api::Api>) {}
+        fn remove(&self, _: &str) {}
+    }
+
+    fn tempfile_len(buf: &Buf) -> Result<u64, String> {
+        let path = std::env::temp_dir().join(format!("yamusic-like-buf-{}", std::process::id()));
+        let mut out = File::create(&path).map_err(|e| e.to_string())?;
+        let n = buf.copy_to(&mut out)?;
+        let _ = std::fs::remove_file(&path);
+        Ok(n)
+    }
+
+    let dir = std::env::temp_dir().join(format!("yamusic-like-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let current_path = dir.join("current.mp3");
+    let prefetch_path = dir.join("prefetch.mp3");
+    let fixture = include_bytes!("../../../tests/fixtures/silence.mp3");
+    std::fs::write(&current_path, fixture).unwrap();
+    let mut prefetch_bytes = fixture.to_vec();
+    prefetch_bytes.extend_from_slice(&[0, 1, 2, 3]);
+    std::fs::write(&prefetch_path, &prefetch_bytes).unwrap();
+    let current_buf = Buf::from_file(File::open(&current_path).unwrap()).unwrap();
+    let prefetch_buf = Buf::from_file(File::open(&prefetch_path).unwrap()).unwrap();
+    let prefetch_dec = crate::audio::decode::Decoded::open(prefetch_buf.reader()).unwrap();
+
+    let record = Arc::new(Record(Mutex::new(Vec::new())));
+    liked_cache::set(Some(record.clone()));
+    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    engine.q.current = crate::api::parse_track(&serde_json::json!({"id": "current-track", "title": "A"}));
+    engine.current_buf = Some(current_buf);
+    let prefetch_track = crate::api::parse_track(&serde_json::json!({"id": "prefetch-track", "title": "B"})).unwrap();
+    engine.prefetch = Some((PrefetchKey::current(&prefetch_track.id), (prefetch_buf, prefetch_dec, "mp3".into())));
+    engine.cache_after_like(&prefetch_track, true);
+
+    let stored = (0..50).find_map(|_| {
+        let rows = record.0.lock().unwrap().clone();
+        if rows.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            None
+        } else {
+            Some(rows)
+        }
+    });
+    liked_cache::set(None);
+    let _ = std::fs::remove_dir_all(&dir);
+    let stored = stored.expect("лайк предзагрузки должен сохранить буфер");
+    assert_eq!(stored, vec![("prefetch-track".into(), prefetch_bytes.len() as u64)]);
 }
 
 #[test]

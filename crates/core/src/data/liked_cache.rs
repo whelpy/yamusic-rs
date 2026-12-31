@@ -1,4 +1,4 @@
-//! Постоянный кэш любимых треков. На Android его ставит оболочка, на десктопе хук пустой.
+//! Постоянный кэш любимых треков. Хук ставит оболочка: файлы на десктопе, SAF на Android.
 
 use crate::api::{Api, Track};
 use crate::audio::stream::Buf;
@@ -14,6 +14,8 @@ pub trait LikedCache: Send + Sync {
     fn store_buf(&self, id: &str, buf: &Buf) -> Result<(), String>;
     /// Лайк или его снятие: скачать трек, которого нет в текущем буфере, или удалить файл.
     fn liked_changed(&self, track: Track, liked: bool, api: Option<Api>);
+    /// Убрать файл: лайк снят или запись нельзя открыть.
+    fn remove(&self, id: &str);
 }
 
 static HOOK: Mutex<Option<Arc<dyn LikedCache>>> = Mutex::new(None);
@@ -44,6 +46,12 @@ pub fn contains(id: &str) -> bool {
 pub fn liked_changed(track: Track, liked: bool, api: Option<Api>) {
     if let Some(h) = hook() {
         h.liked_changed(track, liked, api);
+    }
+}
+
+pub fn remove(id: &str) {
+    if let Some(h) = hook() {
+        h.remove(id);
     }
 }
 

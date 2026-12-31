@@ -267,6 +267,7 @@ impl Ctx {
         let token = self.st.borrow().cfg.token.clone().unwrap_or_default();
         let notify = notifier();
         let net = Net::new(Api::new(&token), uid.to_string(), notify);
+        yamusic_core::data::liked_store::set_api(std::sync::Arc::new(net.api.clone()));
         self.st.borrow_mut().net = Some(net.clone());
         self.st.borrow_mut().uid = uid.to_string();
         net.get("collection");

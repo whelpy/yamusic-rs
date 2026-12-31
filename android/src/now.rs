@@ -55,7 +55,12 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
 }
 
 /// Ответ из фонового потока: применить, только если трек всё ещё тот же.
-fn deliver<T: Send + 'static>(id: String, res: api::Res<T>, what: &'static str, f: impl FnOnce(&mut State, &App, T) + Send + 'static) {
+fn deliver<T: Send + 'static>(
+    id: String,
+    res: api::Res<T>,
+    what: &'static str,
+    f: impl FnOnce(&mut State, &App, T) + Send + 'static,
+) {
     let _ = slint::invoke_from_event_loop(move || {
         with(|s| match res {
             Ok(v) if s.track.as_ref().is_some_and(|t| t.id == id) => {
@@ -154,9 +159,20 @@ pub fn track_changed(track: Option<&Track>) {
         now.set_title(t.title.clone().into());
         now.set_version(t.version.clone().into());
         now.set_artists(t.artists.clone().into());
-        now.set_artist(t.artist_list.first().map(|a| a.name.clone()).unwrap_or_default().into());
+        now.set_artist(
+            t.artist_list
+                .first()
+                .map(|a| a.name.clone())
+                .unwrap_or_default()
+                .into(),
+        );
         now.set_explicit(t.explicit);
-        now.set_bg(t.color.map_or(slint::Color::from_rgb_u8(0x1f, 0x1f, 0x1f), |[r, g, b]| slint::Color::from_rgb_u8(r, g, b)));
+        now.set_bg(
+            t.color
+                .map_or(slint::Color::from_rgb_u8(0x1f, 0x1f, 0x1f), |[r, g, b]| {
+                    slint::Color::from_rgb_u8(r, g, b)
+                }),
+        );
         now.set_duration_text(time(t.duration_ms as f32 / 1000.0).into());
         now.set_has_lyrics(t.lyrics);
         now.set_lyrics(ModelRc::default());
@@ -181,8 +197,18 @@ pub fn track_changed(track: Option<&Track>) {
         let first = t.artist_list.first();
         image(s, t.cover.as_ref(), px(96.0), Pic::Cover);
         image(s, t.cover.as_ref(), px(355.0), Pic::CoverBig);
-        image(s, first.and_then(|a| a.cover.as_ref()), px(52.0), Pic::Avatar);
-        image(s, first.and_then(|a| a.cutout.as_ref()), px(355.0), Pic::Cutout);
+        image(
+            s,
+            first.and_then(|a| a.cover.as_ref()),
+            px(52.0),
+            Pic::Avatar,
+        );
+        image(
+            s,
+            first.and_then(|a| a.cutout.as_ref()),
+            px(355.0),
+            Pic::Cutout,
+        );
 
         if t.lyrics {
             let (api, id) = (s.api.clone(), t.id.clone());
@@ -202,26 +228,48 @@ pub fn track_changed(track: Option<&Track>) {
             });
         }
 
-        let artists: Vec<String> = t.artist_list.iter().map(|a| a.id.clone()).filter(|id| !id.is_empty()).take(4).collect();
+        let artists: Vec<String> = t
+            .artist_list
+            .iter()
+            .map(|a| a.id.clone())
+            .filter(|id| !id.is_empty())
+            .take(4)
+            .collect();
         if !artists.is_empty() {
             let (api, id) = (s.api.clone(), t.id.clone());
             std::thread::spawn(move || {
-                let res: api::Res<Vec<_>> = Ok(artists.iter().filter_map(|a| api.artist_brief(a).ok()).collect());
-                deliver(id, res, "исполнители трека", |s, ui, list| s.set_artists(ui, list));
+                let res: api::Res<Vec<_>> = Ok(artists
+                    .iter()
+                    .filter_map(|a| api.artist_brief(a).ok())
+                    .collect());
+                deliver(
+                    id,
+                    res,
+                    "исполнители трека",
+                    |s, ui, list| s.set_artists(ui, list),
+                );
             });
         }
 
         let (api, id) = (s.api.clone(), t.id.clone());
         std::thread::spawn(move || {
             let res = api.similar_tracks(&id);
-            deliver(id, res, "похожие треки", |s, ui, list| s.set_similar(ui, list));
+            deliver(id, res, "похожие треки", |s, ui, list| {
+                s.set_similar(ui, list)
+            });
         });
     });
 }
 
 /// Номер строки, которая поётся на секунде `pos`; -1 — текст без времени.
 pub fn lyric_at(pos: f32) -> i32 {
-    with(|s| s.synced.iter().rposition(|l| l.from <= pos + 0.2).map_or(if s.synced.is_empty() { -1 } else { 0 }, |i| i as i32)).unwrap_or(-1)
+    with(|s| {
+        s.synced
+            .iter()
+            .rposition(|l| l.from <= pos + 0.2)
+            .map_or(if s.synced.is_empty() { -1 } else { 0 }, |i| i as i32)
+    })
+    .unwrap_or(-1)
 }
 
 pub fn api() -> Option<Arc<Api>> {
@@ -273,7 +321,9 @@ pub fn load_devices() {
                         Err(e) => {
                             log(format!("устройства ynison: {e}"));
                             s.set_devices(&ui, Vec::new());
-                            now.set_devices_hint(format!("Не удалось загрузить устройства: {e}").into());
+                            now.set_devices_hint(
+                                format!("Не удалось загрузить устройства: {e}").into(),
+                            );
                         }
                     }
                 });
@@ -382,9 +432,15 @@ impl State {
             .iter()
             .map(|(a, listeners)| ArtistCard {
                 name: a.name.clone().into(),
-                listeners: listeners.map(|n| format!("{} за месяц", group_digits(n))).unwrap_or_default().into(),
+                listeners: listeners
+                    .map(|n| format!("{} за месяц", group_digits(n)))
+                    .unwrap_or_default()
+                    .into(),
                 photo: Image::default(),
-                color: a.color.map_or(slint::Color::from_argb_u8(0x26, 0xff, 0xff, 0xff), |[r, g, b]| slint::Color::from_rgb_u8(r, g, b)),
+                color: a.color.map_or(
+                    slint::Color::from_argb_u8(0x26, 0xff, 0xff, 0xff),
+                    |[r, g, b]| slint::Color::from_rgb_u8(r, g, b),
+                ),
                 liked: self.liked_artists.contains(&a.id),
             })
             .collect();
@@ -392,17 +448,27 @@ impl State {
         let model = Rc::new(VecModel::from(cards));
         let px = (355.0 * ui.window().scale_factor()).round() as u32;
         for (i, (a, _)) in list.iter().enumerate() {
-            self.row_image(&model, i, a.cover.as_ref(), px, |c: &mut ArtistCard, img| c.photo = img);
+            self.row_image(
+                &model,
+                i,
+                a.cover.as_ref(),
+                px,
+                |c: &mut ArtistCard, img| c.photo = img,
+            );
         }
         ui.global::<Now>().set_artist_cards(ModelRc::from(model));
     }
 
     fn set_similar(&mut self, ui: &App, mut list: Vec<Track>) {
         list.truncate(3);
-        let model = Rc::new(VecModel::from(list.iter().map(track_row).collect::<Vec<_>>()));
+        let model = Rc::new(VecModel::from(
+            list.iter().map(track_row).collect::<Vec<_>>(),
+        ));
         let px = (52.0 * ui.window().scale_factor()).round() as u32;
         for (i, t) in list.iter().enumerate() {
-            self.row_image(&model, i, t.cover.as_ref(), px, |r: &mut Row, img| r.cover = img);
+            self.row_image(&model, i, t.cover.as_ref(), px, |r: &mut Row, img| {
+                r.cover = img
+            });
         }
         ui.global::<Now>().set_similar(ModelRc::from(model));
         self.similar = list;
@@ -412,12 +478,19 @@ impl State {
         let Some(ui) = self.ui.upgrade() else { return };
         let rows: Vec<Row> = list
             .iter()
-            .map(|p| Row { title: p.title.clone().into(), subtitle: tracks_word(p.track_count).into(), cover: Image::default(), explicit: false })
+            .map(|p| Row {
+                title: p.title.clone().into(),
+                subtitle: tracks_word(p.track_count).into(),
+                cover: Image::default(),
+                explicit: false,
+            })
             .collect();
         let model = Rc::new(VecModel::from(rows));
         let px = (80.0 * ui.window().scale_factor()).round() as u32;
         for (i, p) in list.iter().enumerate() {
-            self.row_image(&model, i, p.covers.first(), px, |r: &mut Row, img| r.cover = img);
+            self.row_image(&model, i, p.covers.first(), px, |r: &mut Row, img| {
+                r.cover = img
+            });
         }
         ui.global::<Now>().set_playlists(ModelRc::from(model));
         self.playlists = list;
@@ -426,7 +499,11 @@ impl State {
     fn set_devices(&mut self, ui: &App, list: Vec<api::ynison::Device>) {
         let rows: Vec<DeviceRow> = list
             .iter()
-            .map(|d| DeviceRow { title: d.title.clone().into(), subtitle: d.kind.clone().into(), active: d.active })
+            .map(|d| DeviceRow {
+                title: d.title.clone().into(),
+                subtitle: d.kind.clone().into(),
+                active: d.active,
+            })
             .collect();
         let now = ui.global::<Now>();
         now.set_remote_device_active(list.iter().any(|d| d.active));
@@ -434,7 +511,14 @@ impl State {
         self.devices = list;
     }
 
-    fn row_image<T: Clone + 'static>(&self, model: &Rc<VecModel<T>>, i: usize, uri: Option<&String>, px: u32, set: fn(&mut T, Image)) {
+    fn row_image<T: Clone + 'static>(
+        &self,
+        model: &Rc<VecModel<T>>,
+        i: usize,
+        uri: Option<&String>,
+        px: u32,
+        set: fn(&mut T, Image),
+    ) {
         let Some(uri) = uri else { return };
         let m = model.clone();
         self.images.get(&api::pic(uri, px), px, move |img| {
@@ -448,12 +532,19 @@ impl State {
 
 /// Строка трека для списков; обложку дозагружает тот, кто строит модель.
 pub fn track_row(t: &Track) -> Row {
-    Row { title: t.title.clone().into(), subtitle: t.artists.clone().into(), cover: Image::default(), explicit: t.explicit }
+    Row {
+        title: t.title.clone().into(),
+        subtitle: t.artists.clone().into(),
+        cover: Image::default(),
+        explicit: t.explicit,
+    }
 }
 
 /// Фото исполнителя тает книзу, к плашке трека, как у оригинала.
 fn fade_bottom(img: &Image) -> Image {
-    let Some(mut buf): Option<SharedPixelBuffer<Rgba8Pixel>> = img.to_rgba8() else { return img.clone() };
+    let Some(mut buf): Option<SharedPixelBuffer<Rgba8Pixel>> = img.to_rgba8() else {
+        return img.clone();
+    };
     let (w, h) = (buf.width() as usize, buf.height() as usize);
     let pixels = buf.make_mut_slice();
     for y in h * 6 / 10..h {

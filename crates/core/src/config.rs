@@ -86,10 +86,12 @@ pub struct Config {
     pub mini_size: Option<[u32; 2]>,
     /// Горячие клавиши, которые поменял пользователь: действие → клавиши по ячейкам, "" — пусто.
     pub hotkeys: std::collections::BTreeMap<String, Vec<String>>,
-    /// Android: сохранять любимые треки в выбранную папку и играть их оттуда.
+    /// Сохранять любимые треки в папку и играть их оттуда.
     pub cache_liked: bool,
-    /// Tree URI папки кэша. Пусто — папка приложения по умолчанию.
+    /// Папка кэша: путь на десктопе или tree URI на Android. Пусто — папка приложения.
     pub cache_liked_uri: String,
+    /// Текущий трек и префетч держать в памяти, без временного файла на диске.
+    pub no_disk_cache: bool,
 }
 
 /// Блок запоминается по id из скелета: он постоянный («recommended_playlists»), а заголовок
@@ -146,6 +148,7 @@ impl Default for Config {
             hotkeys: Default::default(),
             cache_liked: false,
             cache_liked_uri: String::new(),
+            no_disk_cache: false,
         }
     }
 }

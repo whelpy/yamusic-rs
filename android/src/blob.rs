@@ -49,7 +49,12 @@ fn render(color: [u8; 3]) -> Image {
         let fade = 1.0 - ((y / DENSITY - 15.0) / 140.0).clamp(0.0, 1.0);
         let fade = fade * fade * (3.0 - 2.0 * fade);
         let channel = |c: u8| ((c as f32 * body + 255.0 * 0.12 * rim).min(255.0)) as u8;
-        *px = Rgba8Pixel { r: channel(color[0]), g: channel(color[1]), b: channel(color[2]), a: (cover * fade * 255.0) as u8 };
+        *px = Rgba8Pixel {
+            r: channel(color[0]),
+            g: channel(color[1]),
+            b: channel(color[2]),
+            a: (cover * fade * 255.0) as u8,
+        };
     }
     Image::from_rgba8(buf)
 }
@@ -63,14 +68,26 @@ pub fn tint(cover: Option<[u8; 3]>) -> [u8; 3] {
     let (h, s, l) = hsl(c);
     let found = if s > 0.0 {
         let h = h as u16;
-        BUCKETS.iter().find(|b| if b.1 > b.2 { h >= b.1 || h <= b.2 } else { h >= b.1 && h <= b.2 })
+        BUCKETS.iter().find(|b| {
+            if b.1 > b.2 {
+                h >= b.1 || h <= b.2
+            } else {
+                h >= b.1 && h <= b.2
+            }
+        })
     } else {
         let l = l as u8;
         let last = LIGHTNESS.len() - 1;
         LIGHTNESS
             .iter()
             .enumerate()
-            .find(|(i, b)| if *i == last { l >= b.1 && l <= b.2 } else { l >= b.1 && l < b.2 })
+            .find(|(i, b)| {
+                if *i == last {
+                    l >= b.1 && l <= b.2
+                } else {
+                    l >= b.1 && l < b.2
+                }
+            })
             .and_then(|(_, b)| by_name(b.0))
     };
     found.map_or(fallback, |b| b.3)
@@ -86,7 +103,11 @@ fn hsl(c: [u8; 3]) -> (f32, f32, f32) {
         return (0.0, 0.0, (l * 100.0).round());
     }
     let d = max - min;
-    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
     let h = if max == r {
         (g - b) / d + if g < b { 6.0 } else { 0.0 }
     } else if max == g {

@@ -9,7 +9,12 @@ import android.os.Bundle;
 public class MainActivity extends NativeActivity {
     private static final int REQ_TREE = 71;
     private static MainActivity instance;
-    private static String pickedUri;
+
+    // NativeActivity грузит .so через dlopen и не регистрирует её в ClassLoader.
+    // Без System.loadLibrary Java не находит nativeFolderPicked, хотя символ в .so есть.
+    static {
+        System.loadLibrary("yamusic");
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -25,7 +30,7 @@ public class MainActivity extends NativeActivity {
         super.onDestroy();
     }
 
-    /** Открыть диалог выбора папки. Результат забирает {@link #takePickedFolder()}. */
+    /** Открыть диалог выбора папки. Готовый URI уходит в nativeFolderPicked. */
     public static void pickFolder() {
         MainActivity a = instance;
         if (a == null) {
@@ -41,12 +46,7 @@ public class MainActivity extends NativeActivity {
         });
     }
 
-    /** URI выбранной папки или пустая строка, если диалог ещё не закрыли. */
-    public static synchronized String takePickedFolder() {
-        String uri = pickedUri;
-        pickedUri = null;
-        return uri == null ? "" : uri;
-    }
+    private static native void nativeFolderPicked(String uri);
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -60,8 +60,6 @@ public class MainActivity extends NativeActivity {
             getContentResolver().takePersistableUriPermission(uri, flags);
         } catch (SecurityException ignored) {
         }
-        synchronized (MainActivity.class) {
-            pickedUri = uri.toString();
-        }
+        nativeFolderPicked(uri.toString());
     }
 }

@@ -49,7 +49,10 @@ pub fn to_svg(xml: &[u8]) -> Option<String> {
                 let mut attrs = Vec::with_capacity(count);
                 for i in 0..count {
                     let a = at + 16 + attr_start + i * attr_size;
-                    let name = strings.get(b.u32(a + 4)? as usize).cloned().unwrap_or_default();
+                    let name = strings
+                        .get(b.u32(a + 4)? as usize)
+                        .cloned()
+                        .unwrap_or_default();
                     let value = typed_value(b.u8(a + 15)?, b.u32(a + 16)?, b.u32(a + 8)?, &strings);
                     attrs.push(Attr { name, value });
                 }
@@ -110,7 +113,12 @@ fn typed_value(kind: u8, data: u32, raw: u32, strings: &[String]) -> String {
         0x04 => f32::from_bits(data).to_string(),
         // Размер в dp: мантисса и основание, как TypedValue.complexToFloat.
         0x05 => {
-            const MULT: [f32; 4] = [1.0 / 256.0, 1.0 / 32_768.0, 1.0 / 8_388_608.0, 1.0 / 2_147_483_648.0];
+            const MULT: [f32; 4] = [
+                1.0 / 256.0,
+                1.0 / 32_768.0,
+                1.0 / 8_388_608.0,
+                1.0 / 2_147_483_648.0,
+            ];
             ((data & 0xffff_ff00) as i32 as f32 * MULT[((data >> 4) & 3) as usize]).to_string()
         }
         0x10 | 0x11 => (data as i32).to_string(),
@@ -122,19 +130,30 @@ fn typed_value(kind: u8, data: u32, raw: u32, strings: &[String]) -> String {
 }
 
 fn attr<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
-    attrs.iter().find(|a| a.name == name).map(|a| a.value.as_str())
+    attrs
+        .iter()
+        .find(|a| a.name == name)
+        .map(|a| a.value.as_str())
 }
 
 /// `#aarrggbb` → цвет SVG и прозрачность.
 fn svg_color(argb: &str) -> (String, f32) {
     let hex = argb.trim_start_matches('#');
     let v = u32::from_str_radix(hex, 16).unwrap_or(0xffff_ffff);
-    let alpha = if hex.len() == 8 { (v >> 24) as f32 / 255.0 } else { 1.0 };
+    let alpha = if hex.len() == 8 {
+        (v >> 24) as f32 / 255.0
+    } else {
+        1.0
+    };
     (format!("#{:06x}", v & 0xff_ffff), alpha)
 }
 
 fn open_element(svg: &mut String, name: &str, attrs: &[Attr]) {
-    let num = |k: &str, d: f32| attr(attrs, k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+    let num = |k: &str, d: f32| {
+        attr(attrs, k)
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(d)
+    };
     match name {
         "vector" => {
             let (w, h) = (num("width", 24.0), num("height", 24.0));
@@ -157,12 +176,17 @@ fn open_element(svg: &mut String, name: &str, attrs: &[Attr]) {
             ));
         }
         "path" => {
-            let Some(d) = attr(attrs, "pathData") else { return };
+            let Some(d) = attr(attrs, "pathData") else {
+                return;
+            };
             let mut el = format!("<path d=\"{d}\"");
             match attr(attrs, "fillColor") {
                 Some(c) => {
                     let (rgb, a) = svg_color(c);
-                    el.push_str(&format!(" fill=\"{rgb}\" fill-opacity=\"{}\"", a * num("fillAlpha", 1.0)));
+                    el.push_str(&format!(
+                        " fill=\"{rgb}\" fill-opacity=\"{}\"",
+                        a * num("fillAlpha", 1.0)
+                    ));
                 }
                 None => el.push_str(" fill=\"none\""),
             }

@@ -12,21 +12,32 @@ pub type Res<T> = Result<T, String>;
 
 /// Ссылка на картинку Яндекса: `uri` содержит `%%` вместо размера.
 pub fn pic(uri: &str, size: u32) -> String {
-    let uri = uri.trim_start_matches("https://").trim_start_matches("http://");
+    let uri = uri
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
     // get-music-misc отдаёт только эти размеры, на остальные — 404.
     let size = if uri.contains("/get-music-misc/") {
-        [30, 40, 50, 75, 80, 100, 150, 160, 200, 300, 400, 460, 600, 700, 800, 1000]
-            .into_iter()
-            .find(|&s| s >= size)
-            .unwrap_or(1000)
+        [
+            30, 40, 50, 75, 80, 100, 150, 160, 200, 300, 400, 460, 600, 700, 800, 1000,
+        ]
+        .into_iter()
+        .find(|&s| s >= size)
+        .unwrap_or(1000)
     } else if uri.contains("/get-yapic/") {
         // Аватары Яндекс ID оригинал берёт только 200x200.
         200
     } else if uri.contains("/get-music-feed-promotion/") {
         // У промо-картинок есть только 400x400 и 800x800 (`PromotionsCard`: size 400, srcset 2x).
-        if size <= 400 { 400 } else { 800 }
+        if size <= 400 {
+            400
+        } else {
+            800
+        }
     } else {
-        [50, 100, 200, 300, 400, 600, 1000].into_iter().find(|&s| s >= size).unwrap_or(1000)
+        [50, 100, 200, 300, 400, 600, 1000]
+            .into_iter()
+            .find(|&s| s >= size)
+            .unwrap_or(1000)
     };
     format!("https://{}", uri.replace("%%", &format!("{size}x{size}")))
 }
@@ -35,7 +46,11 @@ pub fn pic(uri: &str, size: u32) -> String {
 pub fn pic_wide(uri: &str) -> String {
     if uri.contains("/get-music-feed-promotion/") {
         // `mWxH` вписывает картинку в рамку, а не обрезает: 1146×765 → 1000×668.
-        format!("https://{}", uri.trim_start_matches("https://").replace("%%", "m1000x1000"))
+        format!(
+            "https://{}",
+            uri.trim_start_matches("https://")
+                .replace("%%", "m1000x1000")
+        )
     } else {
         pic(uri, 1000)
     }
@@ -119,7 +134,9 @@ pub struct Mood {
 impl Track {
     /// Проверить трек фильтром списка; `query` уже в нижнем регистре.
     pub fn matches(&self, query: &str) -> bool {
-        query.is_empty() || self.title.to_lowercase().contains(query) || self.artists.to_lowercase().contains(query)
+        query.is_empty()
+            || self.title.to_lowercase().contains(query)
+            || self.artists.to_lowercase().contains(query)
     }
 
     /// Тот же трек, но не привязанный к строке показанного плейлиста.
@@ -140,7 +157,10 @@ impl Track {
 
     /// Выпуск подкаста, глава книги или сказка (`isNonMusic` оригинала).
     pub fn is_nonmusic(&self) -> bool {
-        matches!(self.kind.as_str(), "podcast-episode" | "audiobook" | "fairy-tale")
+        matches!(
+            self.kind.as_str(),
+            "podcast-episode" | "audiobook" | "fairy-tale"
+        )
     }
 
     /// "trackId:albumId" — такой формат ждут лайки и фидбек волны.
@@ -160,7 +180,10 @@ impl Track {
     pub fn cutout_url(&self) -> Option<String> {
         let main = self.artist_list.first()?;
         let uri = self.cutout.as_deref().or(main.cutout.as_deref())?;
-        Some(format!("https://{}", uri.trim_start_matches("https://").replace("%%", "orig")))
+        Some(format!(
+            "https://{}",
+            uri.trim_start_matches("https://").replace("%%", "orig")
+        ))
     }
 }
 
@@ -276,11 +299,20 @@ impl VibeRoom {
 
 /// Комната из `wave/rooms`; без сидов волны (приглашение не принято) — None.
 pub fn parse_vibe_room(v: &Value) -> Option<VibeRoom> {
-    let seeds: Vec<String> = v.pointer("/wave/seeds")?.as_array()?.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+    let seeds: Vec<String> = v
+        .pointer("/wave/seeds")?
+        .as_array()?
+        .iter()
+        .filter_map(|x| x.as_str().map(String::from))
+        .collect();
     if seeds.is_empty() {
         return None;
     }
-    let members = v.get("members").and_then(|m| m.as_array()).into_iter().flatten();
+    let members = v
+        .get("members")
+        .and_then(|m| m.as_array())
+        .into_iter()
+        .flatten();
     Some(VibeRoom {
         id: str_of(v, "id"),
         name: s(v.pointer("/wave/name")).unwrap_or_else(|| str_of(v, "name")),
@@ -524,8 +556,13 @@ pub fn plain_text(html: &str) -> String {
             rest = "";
             break;
         };
-        let tag = rest[i + 1..i + j].trim_start_matches('/').to_ascii_lowercase();
-        let name = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
+        let tag = rest[i + 1..i + j]
+            .trim_start_matches('/')
+            .to_ascii_lowercase();
+        let name = tag
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("");
         if matches!(name, "br" | "p" | "div" | "li") && !out.ends_with('\n') && !out.is_empty() {
             out.push('\n');
         }
@@ -543,7 +580,12 @@ pub fn plain_text(html: &str) -> String {
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&amp;", "&");
-    out.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_string()
+    out.lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
 }
 
 pub(super) fn s(v: Option<&Value>) -> Option<String> {
@@ -568,46 +610,82 @@ pub(super) fn hex_color(v: Option<&Value>) -> Option<[u8; 3]> {
 }
 
 fn artists_of(v: &Value) -> Vec<Named> {
-    v.get("artists").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(named).collect()).unwrap_or_default()
+    v.get("artists")
+        .and_then(|a| a.as_array())
+        .map(|a| a.iter().filter_map(named).collect())
+        .unwrap_or_default()
 }
 
 fn named(x: &Value) -> Option<Named> {
     // `decomposed` приходит парами «разделитель, исполнитель»: берётся исполнитель после строки.
     let decomposed = x.get("decomposed").and_then(|d| d.as_array()).map(|d| {
-        d.windows(2).filter(|w| w[0].is_string()).filter_map(|w| named(&w[1])).collect()
+        d.windows(2)
+            .filter(|w| w[0].is_string())
+            .filter_map(|w| named(&w[1]))
+            .collect()
     });
     Some(Named {
         id: s(x.get("id")).unwrap_or_default(),
         name: x.get("name")?.as_str()?.to_string(),
-        cover: x.pointer("/cover/uri").and_then(|u| u.as_str()).map(String::from),
-        cutout: x.pointer("/cutoutCover/uri").and_then(|u| u.as_str()).map(String::from),
+        cover: x
+            .pointer("/cover/uri")
+            .and_then(|u| u.as_str())
+            .map(String::from),
+        cutout: x
+            .pointer("/cutoutCover/uri")
+            .and_then(|u| u.as_str())
+            .map(String::from),
         various: x.get("various").and_then(|v| v.as_bool()).unwrap_or(false),
         decomposed: decomposed.unwrap_or_default(),
     })
 }
 
 fn join_names(a: &[Named]) -> String {
-    a.iter().map(|n| n.name.as_str()).collect::<Vec<_>>().join(", ")
+    a.iter()
+        .map(|n| n.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
-pub(super) fn playlist_entry_track(item: &Value, mut track: Track, revision: Option<u64>, index: usize) -> Track {
-    track.playlist_slot = revision.map(|revision| Box::new(PlaylistSlot { revision, index, album: s(item.get("albumId")) }));
+pub(super) fn playlist_entry_track(
+    item: &Value,
+    mut track: Track,
+    revision: Option<u64>,
+    index: usize,
+) -> Track {
+    track.playlist_slot = revision.map(|revision| {
+        Box::new(PlaylistSlot {
+            revision,
+            index,
+            album: s(item.get("albumId")),
+        })
+    });
     track
 }
 
 pub(super) fn playlist_remove_index(list: &Value, track: &Track) -> Res<usize> {
-    let items = list.get("tracks").and_then(Value::as_array).ok_or("нет списка треков")?;
+    let items = list
+        .get("tracks")
+        .and_then(Value::as_array)
+        .ok_or("нет списка треков")?;
     let Some(slot) = track.playlist_slot.as_ref() else {
         // Трек открыт не из этого плейлиста: убираем первое его вхождение.
         return items
             .iter()
-            .position(|item| s(item.get("id")).or_else(|| s(item.pointer("/track/id"))).as_ref() == Some(&track.id))
+            .position(|item| {
+                s(item.get("id"))
+                    .or_else(|| s(item.pointer("/track/id")))
+                    .as_ref()
+                    == Some(&track.id)
+            })
             .ok_or_else(|| "трека нет в плейлисте".into());
     };
     if list.get("revision").and_then(Value::as_u64) != Some(slot.revision) {
         return Err("Плейлист изменился. Выберите трек ещё раз после обновления".into());
     }
-    let item = items.get(slot.index).ok_or("трек уже отсутствует в плейлисте")?;
+    let item = items
+        .get(slot.index)
+        .ok_or("трек уже отсутствует в плейлисте")?;
     let id = s(item.get("id")).or_else(|| s(item.pointer("/track/id")));
     if id.as_ref() != Some(&track.id) || s(item.get("albumId")) != slot.album {
         return Err("Запись плейлиста изменилась. Обновите список".into());
@@ -623,9 +701,16 @@ pub fn parse_track(v: &Value) -> Option<Track> {
     let title = v.get("title")?.as_str()?.to_string();
     let version = str_of(v, "version");
     let artist_list = artists_of(v);
-    let album = v.get("albums").and_then(|a| a.as_array()).and_then(|a| a.first());
+    let album = v
+        .get("albums")
+        .and_then(|a| a.as_array())
+        .and_then(|a| a.first());
     let li = v.get("lyricsInfo");
-    let flag = |k: &str| li.and_then(|l| l.get(k)).and_then(|x| x.as_bool()).unwrap_or(false);
+    let flag = |k: &str| {
+        li.and_then(|l| l.get(k))
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false)
+    };
     Some(Track {
         queue_index: usize::MAX,
         playlist_slot: None,
@@ -637,7 +722,10 @@ pub fn parse_track(v: &Value) -> Option<Track> {
         artist_list,
         duration_ms: v.get("durationMs").and_then(|d| d.as_u64()).unwrap_or(0),
         cover: v.get("coverUri").and_then(|c| c.as_str()).map(String::from),
-        cutout: v.pointer("/cutoutCover/uri").and_then(|c| c.as_str()).map(String::from),
+        cutout: v
+            .pointer("/cutoutCover/uri")
+            .and_then(|c| c.as_str())
+            .map(String::from),
         explicit: v.get("contentWarning").and_then(|c| c.as_str()) == Some("explicit")
             || v.get("explicit").and_then(|c| c.as_bool()).unwrap_or(false),
         lyrics: flag("hasAvailableSyncLyrics") || flag("hasAvailableTextLyrics"),
@@ -647,15 +735,27 @@ pub fn parse_track(v: &Value) -> Option<Track> {
             .is_some_and(|b| b.iter().any(|x| s(Some(x)) == s(v.get("id")))),
         color: hex_color(v.pointer("/derivedColors/average")),
         album_title: album.map(|a| str_of(a, "title")).unwrap_or_default(),
-        year: album.and_then(|a| a.get("year")).and_then(|y| y.as_u64()).map(|y| y as u32),
-        position: album.and_then(|a| a.pointer("/trackPosition/index")).and_then(|y| y.as_u64()).map(|y| y as u32),
+        year: album
+            .and_then(|a| a.get("year"))
+            .and_then(|y| y.as_u64())
+            .map(|y| y as u32),
+        position: album
+            .and_then(|a| a.pointer("/trackPosition/index"))
+            .and_then(|y| y.as_u64())
+            .map(|y| y as u32),
         batch_id: String::new(),
         mood: mood_of(v),
         kind: str_of(v, "type"),
         disk: None,
         pub_date: v.get("pubDate").and_then(Value::as_str).and_then(local_day),
-        remember_position: v.get("rememberPosition").and_then(Value::as_bool).unwrap_or(false),
-        stream_progress: v.pointer("/streamProgress/endPositionSec").and_then(Value::as_f64).map(|s| s as f32),
+        remember_position: v
+            .get("rememberPosition")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        stream_progress: v
+            .pointer("/streamProgress/endPositionSec")
+            .and_then(Value::as_f64)
+            .map(|s| s as f32),
     })
 }
 
@@ -669,10 +769,20 @@ fn local_day(iso: &str) -> Option<chrono::NaiveDate> {
 
 /// Треки всех томов альбома одним списком с заголовками дисков при нескольких томах.
 pub(super) fn album_tracks(v: &Value) -> Vec<Track> {
-    let vols: Vec<&Vec<Value>> =
-        v.get("volumes").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_array).collect();
-    let bests: Vec<String> =
-        v.get("bests").and_then(Value::as_array).into_iter().flatten().filter_map(|x| s(Some(x))).collect();
+    let vols: Vec<&Vec<Value>> = v
+        .get("volumes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_array)
+        .collect();
+    let bests: Vec<String> = v
+        .get("bests")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|x| s(Some(x)))
+        .collect();
     let mut tracks: Vec<Track> = Vec::new();
     for (k, vol) in vols.iter().enumerate() {
         let start = tracks.len();
@@ -682,7 +792,10 @@ pub(super) fn album_tracks(v: &Value) -> Vec<Track> {
         }));
         if vols.len() > 1 {
             if let Some(first) = tracks.get_mut(start) {
-                let number = vol.first().and_then(|t| t.pointer("/albums/0/trackPosition/volume")).and_then(Value::as_u64);
+                let number = vol
+                    .first()
+                    .and_then(|t| t.pointer("/albums/0/trackPosition/volume"))
+                    .and_then(Value::as_u64);
                 first.disk = Some(number.map_or(k as u32 + 1, |n| n as u32));
             }
         }
@@ -693,7 +806,10 @@ pub(super) fn album_tracks(v: &Value) -> Vec<Track> {
 fn mood_of(v: &Value) -> Option<Mood> {
     let p = v.get("trackParameters")?;
     let f = |k: &str| p.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
-    Some(Mood { hue: f("hue")?, energy: f("energy").unwrap_or(0.5) })
+    Some(Mood {
+        hue: f("hue")?,
+        energy: f("energy").unwrap_or(0.5),
+    })
 }
 
 pub(crate) fn parse_artist(v: &Value) -> Option<Artist> {
@@ -706,24 +822,46 @@ pub(crate) fn parse_artist(v: &Value) -> Option<Artist> {
             .and_then(|u| u.as_str())
             .map(String::from),
         color: hex_color(v.pointer("/derivedColors/average")),
-        tracks: v.pointer("/counts/tracks").and_then(|n| n.as_u64()).unwrap_or(0),
-        genres: v.get("genres").and_then(Value::as_array).into_iter().flatten().filter_map(|g| g.as_str().map(String::from)).collect(),
+        tracks: v
+            .pointer("/counts/tracks")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0),
+        genres: v
+            .get("genres")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|g| g.as_str().map(String::from))
+            .collect(),
     })
 }
 
 pub(super) fn radio_list(v: &Value) -> Vec<RadioStation> {
-    let id = |v: &Value| Some(format!("{}:{}", v.get("type")?.as_str()?, v.get("tag")?.as_str()?));
+    let id = |v: &Value| {
+        Some(format!(
+            "{}:{}",
+            v.get("type")?.as_str()?,
+            v.get("tag")?.as_str()?
+        ))
+    };
     let station = |it: &Value| {
         let st = it.get("station")?;
         Some(RadioStation {
             id: id(st.get("id")?)?,
             name: str_of(st, "name"),
-            icon: st.pointer("/icon/imageUrl").and_then(|u| u.as_str()).map(String::from),
+            icon: st
+                .pointer("/icon/imageUrl")
+                .and_then(|u| u.as_str())
+                .map(String::from),
             color: hex_color(st.pointer("/icon/backgroundColor")),
             parent: st.get("parentId").and_then(id),
         })
     };
-    v.as_array().into_iter().flatten().filter_map(station).collect()
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(station)
+        .collect()
 }
 
 pub(super) fn parse_album(v: &Value) -> Option<Album> {
@@ -737,18 +875,36 @@ pub(super) fn parse_album(v: &Value) -> Option<Album> {
             .get("year")
             .and_then(|y| y.as_u64())
             .and_then(|y| u32::try_from(y).ok())
-            .or_else(|| v.get("releaseDate").and_then(|d| d.as_str()).and_then(|d| d.get(..4)).and_then(|y| y.parse().ok())),
-        kind: s(v.get("type")).or_else(|| s(v.get("albumType"))).unwrap_or_default(),
+            .or_else(|| {
+                v.get("releaseDate")
+                    .and_then(|d| d.as_str())
+                    .and_then(|d| d.get(..4))
+                    .and_then(|y| y.parse().ok())
+            }),
+        kind: s(v.get("type"))
+            .or_else(|| s(v.get("albumType")))
+            .unwrap_or_default(),
         cover: v
             .get("coverUri")
             .or_else(|| v.pointer("/cover/uri"))
             .and_then(|c| c.as_str())
             .map(String::from),
         likes: v.get("likesCount").and_then(|c| c.as_u64()).unwrap_or(0),
-        label: v.pointer("/labels/0/name").and_then(|l| l.as_str()).unwrap_or("").to_string(),
+        label: v
+            .pointer("/labels/0/name")
+            .and_then(|l| l.as_str())
+            .unwrap_or("")
+            .to_string(),
         label_id: v.pointer("/labels/0/id").and_then(label_id),
-        artist_cover: v.pointer("/artists/0/cover/uri").and_then(|u| u.as_str()).map(String::from),
-        about: matches!(str_of(v, "type").as_str(), "podcast" | "audiobook" | "fairy-tale").then(|| {
+        artist_cover: v
+            .pointer("/artists/0/cover/uri")
+            .and_then(|u| u.as_str())
+            .map(String::from),
+        about: matches!(
+            str_of(v, "type").as_str(),
+            "podcast" | "audiobook" | "fairy-tale"
+        )
+        .then(|| {
             Box::new(AlbumAbout {
                 description: plain_text(&str_of(v, "description")),
                 explicit: str_of(v, "contentWarning") == "explicit",
@@ -760,7 +916,10 @@ pub(super) fn parse_album(v: &Value) -> Option<Album> {
                     .flatten()
                     .filter_map(|l| match l.as_str() {
                         Some(name) => Some((None, name.to_string())),
-                        None => Some((l.get("id").and_then(label_id), l.get("name")?.as_str()?.to_string())),
+                        None => Some((
+                            l.get("id").and_then(label_id),
+                            l.get("name")?.as_str()?.to_string(),
+                        )),
                     })
                     .collect(),
             })
@@ -782,7 +941,13 @@ pub(super) fn parse_playlist(v: &Value) -> Option<Playlist> {
         if let Some(u) = c.get("uri").and_then(|u| u.as_str()) {
             covers.push(u.to_string());
         } else if let Some(items) = c.get("itemsUri").and_then(|i| i.as_array()) {
-            covers.extend(items.iter().filter_map(|i| i.as_str()).take(4).map(String::from));
+            covers.extend(
+                items
+                    .iter()
+                    .filter_map(|i| i.as_str())
+                    .take(4)
+                    .map(String::from),
+            );
         }
     }
     if covers.is_empty() {
@@ -817,7 +982,12 @@ pub(super) fn parse_batch(v: &Value, session: String) -> Res<Batch> {
     let batch_id = str_of(v, "batchId");
     let mut tracks = Vec::new();
     let mut liked = Vec::new();
-    for it in v.get("sequence").and_then(|s| s.as_array()).into_iter().flatten() {
+    for it in v
+        .get("sequence")
+        .and_then(|s| s.as_array())
+        .into_iter()
+        .flatten()
+    {
         if let Some(mut t) = it.get("track").and_then(parse_track) {
             t.batch_id = batch_id.clone();
             if it.get("liked").and_then(|x| x.as_bool()) == Some(true) {
@@ -829,7 +999,13 @@ pub(super) fn parse_batch(v: &Value, session: String) -> Res<Batch> {
     if tracks.is_empty() {
         return Err("волна вернула пустой список".into());
     }
-    Ok(Batch { tracks, liked, batch_id, session, seeds: Vec::new() })
+    Ok(Batch {
+        tracks,
+        liked,
+        batch_id,
+        session,
+        seeds: Vec::new(),
+    })
 }
 
 /// Карточка альбома в сетке: под названием исполнители и «2026 · Сингл».
@@ -855,7 +1031,11 @@ pub fn album_card(a: &Album) -> Card {
 }
 
 fn track_count(n: u64) -> String {
-    if n > 0 { crate::fmt::tracks_word(n) } else { String::new() }
+    if n > 0 {
+        crate::fmt::tracks_word(n)
+    } else {
+        String::new()
+    }
 }
 
 pub fn playlist_card(p: &Playlist) -> Card {
@@ -884,7 +1064,10 @@ pub fn artist_card(a: &Artist) -> Card {
         explicit: false,
         target: target::artist(&a.id),
         kind: String::new(),
-        lines: [track_count(a.tracks), super::catalog::genre_names(&a.genres)],
+        lines: [
+            track_count(a.tracks),
+            super::catalog::genre_names(&a.genres),
+        ],
     }
 }
 
@@ -893,10 +1076,13 @@ pub(super) fn release_card(v: &Value) -> Option<Card> {
     let rel = v.get("release")?;
     let al = merged(rel, "album")?;
     let a = parse_album(&al)?;
-    let meta: Vec<String> = [crate::fmt::release_date(&str_of(rel, "releaseDate")), album_kind_word(&a.kind).to_string()]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect();
+    let meta: Vec<String> = [
+        crate::fmt::release_date(&str_of(rel, "releaseDate")),
+        album_kind_word(&a.kind).to_string(),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect();
     Some(Card {
         title: a.title.clone(),
         subtitle: a.artists.clone(),
@@ -1053,11 +1239,19 @@ pub fn parse_card(it: &Value) -> Option<Card> {
             covers: d
                 .get("covers")
                 .and_then(|c| c.as_array())
-                .map(|a| a.iter().filter_map(|c| c.get("uri")?.as_str().map(String::from)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|c| c.get("uri")?.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default(),
             round: false,
             explicit: false,
-            target: d.pointer("/action/weblink").and_then(|w| w.as_str()).map(super::landing::web_target).unwrap_or_default(),
+            target: d
+                .pointer("/action/weblink")
+                .and_then(|w| w.as_str())
+                .map(super::landing::web_target)
+                .unwrap_or_default(),
             kind: String::new(),
             lines: Default::default(),
         },
@@ -1066,7 +1260,10 @@ pub fn parse_card(it: &Value) -> Option<Card> {
 }
 
 pub(super) fn cards(v: &Value) -> Vec<Card> {
-    v.get("items").and_then(|i| i.as_array()).map(|a| a.iter().filter_map(parse_card).collect()).unwrap_or_default()
+    v.get("items")
+        .and_then(|i| i.as_array())
+        .map(|a| a.iter().filter_map(parse_card).collect())
+        .unwrap_or_default()
 }
 
 pub(super) fn search_history(v: &Value) -> Vec<SearchHistoryEntry> {
@@ -1094,7 +1291,11 @@ pub(super) fn tabs<T>(v: &Value, key: &str, f: fn(&Value) -> Option<T>) -> Vec<(
                     let items = t
                         .get("items")
                         .and_then(|i| i.as_array())
-                        .map(|a| a.iter().filter_map(|i| f(&merged(i.get("data")?, key)?)).collect())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|i| f(&merged(i.get("data")?, key)?))
+                                .collect()
+                        })
                         .unwrap_or_default();
                     (str_of(t, "title"), items)
                 })
@@ -1107,9 +1308,19 @@ pub(super) fn tabs<T>(v: &Value, key: &str, f: fn(&Value) -> Option<T>) -> Vec<(
 pub(super) fn parse_top_artist(v: &Value) -> Option<TopArtist> {
     Some(TopArtist {
         artist: parse_artist(v.get("artist")?)?,
-        seconds: v.get("listenTimeSeconds").and_then(|x| x.as_u64()).unwrap_or(0),
-        position: v.pointer("/top/position").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
-        progress: v.pointer("/top/progress").and_then(|x| x.as_str()).unwrap_or("same").to_string(),
+        seconds: v
+            .get("listenTimeSeconds")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0),
+        position: v
+            .pointer("/top/position")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0) as u32,
+        progress: v
+            .pointer("/top/progress")
+            .and_then(|x| x.as_str())
+            .unwrap_or("same")
+            .to_string(),
     })
 }
 
@@ -1127,7 +1338,11 @@ pub(super) fn parse_lrc(text: &str) -> Vec<SyncLine> {
         let end = rest.find(']')?;
         let (m, sec) = rest[..end].split_once(':')?;
         let m: f32 = if m.is_empty() { 0.0 } else { m.parse().ok()? };
-        let sec: f32 = if sec.is_empty() { 0.0 } else { sec.parse().ok()? };
+        let sec: f32 = if sec.is_empty() {
+            0.0
+        } else {
+            sec.parse().ok()?
+        };
         Some((m * 60.0 + sec, &rest[end + 1..]))
     }
     let tagged: Vec<(f32, &str)> = text.lines().filter_map(stamp).collect();
@@ -1136,7 +1351,11 @@ pub(super) fn parse_lrc(text: &str) -> Vec<SyncLine> {
         if rest.is_empty() {
             continue;
         }
-        out.push(SyncLine { from: *from, to: tagged.get(i + 1).map(|n| n.0), text: rest.trim().to_string() });
+        out.push(SyncLine {
+            from: *from,
+            to: tagged.get(i + 1).map(|n| n.0),
+            text: rest.trim().to_string(),
+        });
     }
     out
 }
@@ -1179,7 +1398,9 @@ mod tests {
 
     #[test]
     fn lrc() {
-        let l = parse_lrc("[00:04.64] Uh, check\n[00:05.99] \n[01:15.26] Are you listening?\n[01:20.00]");
+        let l = parse_lrc(
+            "[00:04.64] Uh, check\n[00:05.99] \n[01:15.26] Are you listening?\n[01:20.00]",
+        );
         assert_eq!(l.len(), 3);
         assert!((l[2].from - 75.26).abs() < 0.01);
         assert_eq!(l[2].to, Some(80.0));
@@ -1195,18 +1416,34 @@ mod tests {
         ]}))
         .unwrap();
         assert_eq!(t.artists, "A & B, C");
-        let parts: Vec<&str> = t.artist_list[0].decomposed.iter().map(|a| a.name.as_str()).collect();
+        let parts: Vec<&str> = t.artist_list[0]
+            .decomposed
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect();
         assert_eq!(parts, ["B"]);
         assert!(t.artist_list[1].decomposed.is_empty());
     }
 
     #[test]
     fn pic_size() {
-        assert_eq!(pic("avatars.yandex.net/a/%%", 200), "https://avatars.yandex.net/a/200x200");
+        assert_eq!(
+            pic("avatars.yandex.net/a/%%", 200),
+            "https://avatars.yandex.net/a/200x200"
+        );
         let promo = "avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/%%";
-        assert_eq!(pic(promo, 356), "https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/400x400");
-        assert_eq!(pic(promo, 445), "https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/800x800");
-        assert_eq!(pic_wide(promo), "https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/m1000x1000");
+        assert_eq!(
+            pic(promo, 356),
+            "https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/400x400"
+        );
+        assert_eq!(
+            pic(promo, 445),
+            "https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/800x800"
+        );
+        assert_eq!(
+            pic_wide(promo),
+            "https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/m1000x1000"
+        );
     }
 
     #[test]
@@ -1217,7 +1454,10 @@ mod tests {
             {"title": "Лейбл", "value": "Свет и Тени"}]});
         assert_eq!(
             parse_credits(&v),
-            vec![("Исполнитель".to_string(), "почтисчастье".to_string()), ("Лейбл".to_string(), "Свет и Тени".to_string())]
+            vec![
+                ("Исполнитель".to_string(), "почтисчастье".to_string()),
+                ("Лейбл".to_string(), "Свет и Тени".to_string())
+            ]
         );
         assert!(parse_credits(&json!({})).is_empty());
         assert_eq!(
@@ -1232,13 +1472,25 @@ mod tests {
         let disks = |v: Value| album_tracks(&v).iter().map(|t| t.disk).collect::<Vec<_>>();
         let t = |id: u32, vol: u32| json!({"id": id, "title": "t", "albums": [{"id": 1, "trackPosition": {"volume": vol, "index": 1}}]});
         // Один том — без заголовков.
-        assert_eq!(disks(json!({"volumes": [[t(1, 1), t(2, 1)]]})), vec![None, None]);
-        assert_eq!(disks(json!({"volumes": [[t(1, 1), t(2, 1)], [t(3, 2)], [t(4, 3), t(5, 3)]]})), vec![Some(1), None, Some(2), Some(3), None]);
+        assert_eq!(
+            disks(json!({"volumes": [[t(1, 1), t(2, 1)]]})),
+            vec![None, None]
+        );
+        assert_eq!(
+            disks(json!({"volumes": [[t(1, 1), t(2, 1)], [t(3, 2)], [t(4, 3), t(5, 3)]]})),
+            vec![Some(1), None, Some(2), Some(3), None]
+        );
         // Сезоны подкаста идут с последнего: номер берётся из `trackPosition.volume`.
-        assert_eq!(disks(json!({"volumes": [[t(1, 3)], [t(2, 2), t(3, 2)], [t(4, 1)]]})), vec![Some(3), Some(2), None, Some(1)]);
+        assert_eq!(
+            disks(json!({"volumes": [[t(1, 3)], [t(2, 2), t(3, 2)], [t(4, 1)]]})),
+            vec![Some(3), Some(2), None, Some(1)]
+        );
         // Без `trackPosition` — номер тома по порядку; пустой том заголовка не получает.
         let bare = |id: u32| json!({"id": id, "title": "t"});
-        assert_eq!(disks(json!({"volumes": [[bare(1)], [], [bare(2)]]})), vec![Some(1), Some(3)]);
+        assert_eq!(
+            disks(json!({"volumes": [[bare(1)], [], [bare(2)]]})),
+            vec![Some(1), Some(3)]
+        );
     }
 
     #[test]
@@ -1251,10 +1503,22 @@ mod tests {
         assert!(!t("music").is_episode() && !t("music").is_chapter());
         let plain = parse_track(&json!({"id": 1, "title": "A"})).unwrap();
         assert!(!plain.is_episode() && !plain.is_chapter());
-        assert!(t("podcast-episode").is_nonmusic() && t("fairy-tale").is_nonmusic() && !plain.is_nonmusic());
+        assert!(
+            t("podcast-episode").is_nonmusic()
+                && t("fairy-tale").is_nonmusic()
+                && !plain.is_nonmusic()
+        );
         let ep = parse_track(&json!({"id": 1, "title": "A", "rememberPosition": true, "streamProgress": {"endPositionSec": 754, "everFinished": false}}))
             .unwrap();
-        assert_eq!((ep.remember_position, ep.stream_progress, plain.remember_position, plain.stream_progress), (true, Some(754.0), false, None));
+        assert_eq!(
+            (
+                ep.remember_position,
+                ep.stream_progress,
+                plain.remember_position,
+                plain.stream_progress
+            ),
+            (true, Some(754.0), false, None)
+        );
     }
 
     #[test]
@@ -1265,27 +1529,78 @@ mod tests {
         let about = a.about.unwrap();
         assert_eq!(about.description, "Раз«два»\nтри");
         assert!(about.explicit);
-        assert_eq!(about.labels, vec![(NonZeroU64::new(7), "L".to_string()), (None, "Без id".to_string())]);
-        assert!(parse_album(&json!({"id": 1, "title": "A", "type": "album"})).unwrap().about.is_none());
-        let day = |d: &str| parse_track(&json!({"id": 1, "title": "A", "pubDate": d})).unwrap().pub_date;
-        assert_eq!(day("2026-11-24"), chrono::NaiveDate::from_ymd_opt(2026, 11, 24));
+        assert_eq!(
+            about.labels,
+            vec![
+                (NonZeroU64::new(7), "L".to_string()),
+                (None, "Без id".to_string())
+            ]
+        );
+        assert!(
+            parse_album(&json!({"id": 1, "title": "A", "type": "album"}))
+                .unwrap()
+                .about
+                .is_none()
+        );
+        let day = |d: &str| {
+            parse_track(&json!({"id": 1, "title": "A", "pubDate": d}))
+                .unwrap()
+                .pub_date
+        };
+        assert_eq!(
+            day("2026-11-24"),
+            chrono::NaiveDate::from_ymd_opt(2026, 11, 24)
+        );
         // С поясом — день по местному времени, как `new Date(pubDate)` у оригинала.
-        let local = chrono::DateTime::parse_from_rfc3339("2026-11-24T12:00:00+00:00").unwrap().with_timezone(&chrono::Local).date_naive();
+        let local = chrono::DateTime::parse_from_rfc3339("2026-11-24T12:00:00+00:00")
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .date_naive();
         assert_eq!(day("2026-11-24T12:00:00+00:00"), Some(local));
         assert_eq!(day("вчера"), None);
     }
 
     #[test]
     fn cutout_like_vibe_page() {
-        let artist = json!({"id": 2, "name": "B", "cutoutCover": {"uri": "avatars.yandex.net/artist/%%"}});
+        let artist =
+            json!({"id": 2, "name": "B", "cutoutCover": {"uri": "avatars.yandex.net/artist/%%"}});
         // Сначала фото релиза, иначе фото главного исполнителя; размер orig.
         let release = parse_track(&json!({"id": 1, "title": "A", "artists": [artist], "cutoutCover": {"uri": "avatars.yandex.net/release/%%"}})).unwrap();
-        assert_eq!(release.cutout_url().as_deref(), Some("https://avatars.yandex.net/release/orig"));
+        assert_eq!(
+            release.cutout_url().as_deref(),
+            Some("https://avatars.yandex.net/release/orig")
+        );
         let own = parse_track(&json!({"id": 1, "title": "A", "artists": [artist]})).unwrap();
-        assert_eq!(own.cutout_url().as_deref(), Some("https://avatars.yandex.net/artist/orig"));
+        assert_eq!(
+            own.cutout_url().as_deref(),
+            Some("https://avatars.yandex.net/artist/orig")
+        );
         // Без главного исполнителя фото нет.
         let none = parse_track(&json!({"id": 1, "title": "A", "cutoutCover": {"uri": "avatars.yandex.net/release/%%"}})).unwrap();
         assert_eq!(none.cutout_url(), None);
+    }
+
+    #[test]
+    fn wheel_reset_and_artist_style_stations() {
+        let item = |seeds: &[&str]| WheelItem {
+            name: String::new(),
+            description: String::new(),
+            cover: None,
+            round: false,
+            control_accent: false,
+            seeds: seeds.iter().map(|s| (*s).to_string()).collect(),
+            color: None,
+        };
+        assert_eq!(item(&[WAVE]).station(), None);
+        assert_eq!(
+            item(&["artist-tracks:5"]).station().as_deref(),
+            Some("artist:5")
+        );
+        assert_eq!(item(&["artist:5"]).station().as_deref(), Some("artist:5"));
+        assert_eq!(
+            item(&["activity:run"]).station().as_deref(),
+            Some("activity:run")
+        );
     }
 
     #[test]
@@ -1305,11 +1620,17 @@ mod tests {
 
     #[test]
     fn parse_playlist_reads_visibility() {
-        let priv_pl = parse_playlist(&json!({"uid": 10, "kind": 3, "title": "Мне нравится", "visibility": "private"})).unwrap();
+        let priv_pl = parse_playlist(
+            &json!({"uid": 10, "kind": 3, "title": "Мне нравится", "visibility": "private"}),
+        )
+        .unwrap();
         assert!(priv_pl.private);
-        let pub_pl = parse_playlist(&json!({"uid": 10, "kind": 5, "title": "Рок", "visibility": "public"})).unwrap();
+        let pub_pl =
+            parse_playlist(&json!({"uid": 10, "kind": 5, "title": "Рок", "visibility": "public"}))
+                .unwrap();
         assert!(!pub_pl.private);
-        let def_pl = parse_playlist(&json!({"uid": 10, "kind": 6, "title": "По умолчанию"})).unwrap();
+        let def_pl =
+            parse_playlist(&json!({"uid": 10, "kind": 6, "title": "По умолчанию"})).unwrap();
         assert!(!def_pl.private);
     }
 
@@ -1325,7 +1646,10 @@ mod tests {
         let items = search_history(&v);
         assert_eq!(items.len(), 3);
         let t = items[0].track().expect("track");
-        assert_eq!((t.id.as_str(), t.version.as_str(), t.duration_ms, t.explicit), ("42", "Remix", 211000, true));
+        assert_eq!(
+            (t.id.as_str(), t.version.as_str(), t.duration_ms, t.explicit),
+            ("42", "Remix", 211000, true)
+        );
         assert_eq!(items[0].to_card().target, "track:42:9");
         assert_eq!(items[1].to_card().target, "artist:7");
         assert!(items[1].to_card().round);

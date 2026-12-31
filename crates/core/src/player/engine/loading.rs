@@ -32,6 +32,7 @@ fn open_cached(t: &Track) -> Option<Audio> {
         Ok(b) => b,
         Err(e) => {
             log(format!("кэш {}: {e}", t.id));
+            crate::data::liked_cache::remove(&t.id);
             return None;
         }
     };
@@ -39,6 +40,7 @@ fn open_cached(t: &Track) -> Option<Audio> {
         Ok(dec) => Some((buf, dec, "кэш".into())),
         Err(e) => {
             log(format!("кэш {}: {e}", t.id));
+            crate::data::liked_cache::remove(&t.id);
             None
         }
     }

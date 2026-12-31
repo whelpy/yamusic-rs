@@ -33,8 +33,14 @@ pub fn load_pictures(ui: &App) {
         return;
     };
     let mut picture = |name: &str| {
-        let img = image::load_from_memory(&apk.raster(name)?).ok()?.into_rgba8();
-        Some(Image::from_rgba8(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height())))
+        let img = image::load_from_memory(&apk.raster(name)?)
+            .ok()?
+            .into_rgba8();
+        Some(Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+            img.as_raw(),
+            img.width(),
+            img.height(),
+        )))
     };
     let p = ui.global::<Prof>();
     p.set_theme_system(picture("system_theme").unwrap_or_default());
@@ -58,6 +64,8 @@ pub fn bind(ui: &App, player: &Player) {
     p.set_crossfade(c.crossfade_secs > 0);
     p.set_updates(c.check_updates);
     p.set_cache_liked(c.cache_liked);
+    p.set_no_disk_cache(c.no_disk_cache);
+    yamusic_core::audio::stream::set_in_ram(c.no_disk_cache);
     p.set_cache_path(crate::liked_cache::display_path().into());
     p.set_eq_on(c.eq_on);
     p.set_eq_preset(c.eq_preset.min(eq::PRESETS.len() - 1) as i32);
@@ -90,7 +98,11 @@ pub fn bind(ui: &App, player: &Player) {
         c.allow_explicit = allow;
         c.add_to_end = p.get_to_end();
         c.wave_motion = p.get_wave_motion();
-        let crossfade = if p.get_crossfade() { c.crossfade_len() } else { 0 };
+        let crossfade = if p.get_crossfade() {
+            c.crossfade_len()
+        } else {
+            0
+        };
         if crossfade != c.crossfade_secs {
             c.crossfade_secs = crossfade;
             pl.send(Cmd::Crossfade(c.crossfade()));
@@ -101,20 +113,32 @@ pub fn bind(ui: &App, player: &Player) {
         }
         c.check_updates = p.get_updates();
         c.cache_liked = p.get_cache_liked();
+        c.no_disk_cache = p.get_no_disk_cache();
+        yamusic_core::audio::stream::set_in_ram(c.no_disk_cache);
         c.save();
+        crate::liked_cache::reload_settings();
         p.set_cache_path(crate::liked_cache::display_path().into());
     });
 
-    p.on_pick_cache_folder(|| sys::pick_liked_folder());
+    p.on_pick_cache_folder(sys::pick_liked_folder);
+    p.on_clear_cache(|| {
+        crate::liked_cache::clear();
+        crate::toast("Кэш любимых треков очищен");
+    });
 
     let weak = ui.as_weak();
     p.on_less_ai_changed(move || {
         let Some(ui) = weak.upgrade() else { return };
         let on = ui.global::<Prof>().get_less_ai();
         api::LESS_AI.store(on, Relaxed);
-        let Some(api) = API.with(|a| a.borrow().clone()) else { return };
+        let Some(api) = API.with(|a| a.borrow().clone()) else {
+            return;
+        };
         std::thread::spawn(move || {
-            if let Err(e) = api.set_account_setting("aiContentReductionEnabled", if on { "true" } else { "false" }) {
+            if let Err(e) = api.set_account_setting(
+                "aiContentReductionEnabled",
+                if on { "true" } else { "false" },
+            ) {
                 log(format!("меньше ИИ: {e}"));
             }
         });
@@ -133,7 +157,9 @@ pub fn bind(ui: &App, player: &Player) {
     p.on_eq_band(move |i, v| {
         let Some(ui) = weak.upgrade() else { return };
         let mut c = Config::load();
-        let Some(g) = c.eq_gains.get_mut(i.max(0) as usize) else { return };
+        let Some(g) = c.eq_gains.get_mut(i.max(0) as usize) else {
+            return;
+        };
         *g = (v * 2.0).round() / 2.0;
         c.eq_preset = 0;
         let p = ui.global::<Prof>();
@@ -187,7 +213,10 @@ pub fn start(ui: &App, api: Arc<Api>) {
     std::thread::spawn(move || {
         let about = api.about();
         let login = api.account().map(|a| a.login).unwrap_or_default();
-        let less_ai = api.account_settings().ok().and_then(|v| v.get("aiContentReductionEnabled").and_then(|b| b.as_bool()));
+        let less_ai = api
+            .account_settings()
+            .ok()
+            .and_then(|v| v.get("aiContentReductionEnabled").and_then(|b| b.as_bool()));
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             let p = ui.global::<Prof>();

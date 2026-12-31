@@ -1,8 +1,10 @@
 //! Трек играет, пока докачивается: декодер читает то, что уже пришло, и ждёт остальное.
-//! Байты идут во временный файл: lossless весит 30–40 МБ, а кэш файла держит ядро, не процесс.
+//! По умолчанию байты идут во временный файл: lossless весит 30–40 МБ, а кэш файла держит ядро,
+//! не процесс. Если включено «Не хранить кеш на диске», текущий трек и префетч лежат в памяти.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -14,6 +16,18 @@ const STALL: Duration = Duration::from_secs(90);
 
 /// Сколько раз подряд переподключаться, если байты после этого так и не пошли.
 const RETRIES: u32 = 4;
+
+/// Текущий трек и префетч держать в памяти. Ставится из настроек при запуске и при переключении.
+static IN_RAM: AtomicBool = AtomicBool::new(false);
+
+/// Включить или выключить хранение потока в памяти. Уже открытые буферы не переезжают.
+pub fn set_in_ram(on: bool) {
+    IN_RAM.store(on, Ordering::Relaxed);
+}
+
+fn in_ram() -> bool {
+    IN_RAM.load(Ordering::Relaxed)
+}
 
 struct Segment {
     total: Option<u64>,
@@ -46,22 +60,59 @@ impl Segment {
 
 #[derive(Default)]
 struct State {
-    /// Сколько байтов уже в файле.
+    /// Сколько байтов уже в буфере.
     have: u64,
     len: Option<u64>,
     done: bool,
     err: Option<String>,
 }
 
+enum Store {
+    File(File),
+    Memory(Mutex<Vec<u8>>),
+}
+
 pub struct Buf {
-    file: File,
+    store: Store,
     state: Mutex<State>,
     cv: Condvar,
 }
 
 impl Buf {
     fn new() -> io::Result<Buf> {
-        Ok(Buf { file: temp_file()?, state: Mutex::default(), cv: Condvar::new() })
+        let store = if in_ram() {
+            Store::Memory(Mutex::new(Vec::new()))
+        } else {
+            Store::File(temp_file()?)
+        };
+        Ok(Buf { store, state: Mutex::default(), cv: Condvar::new() })
+    }
+
+    fn place(&self) -> &'static str {
+        match self.store {
+            Store::File(_) => "временный файл",
+            Store::Memory(_) => "память",
+        }
+    }
+
+    fn reserve(&self, len: u64) -> io::Result<()> {
+        let Store::Memory(mem) = &self.store else { return Ok(()) };
+        let len = usize::try_from(len).map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "трек слишком большой"))?;
+        mem.lock().unwrap().try_reserve(len).map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "не хватает памяти"))
+    }
+
+    fn write_at(&self, data: &[u8], at: u64) -> io::Result<()> {
+        match &self.store {
+            Store::File(file) => write_file(file, data, at),
+            Store::Memory(mem) => write_mem(mem, data, at),
+        }
+    }
+
+    fn read_at(&self, out: &mut [u8], at: u64) -> io::Result<usize> {
+        match &self.store {
+            Store::File(file) => read_file(file, out, at),
+            Store::Memory(mem) => read_mem(mem, out, at),
+        }
     }
 
     /// Качает ответ в фоне. Если соединение оборвалось, `reopen` открывает файл заново с нужного
@@ -70,11 +121,14 @@ impl Buf {
     where
         F: FnMut(u64) -> Result<Response, String> + Send + 'static,
     {
-        let buf = Arc::new(Buf::new().map_err(|e| format!("временный файл: {e}"))?);
+        let buf = Arc::new(Buf::new().map_err(|e| format!("{}: {e}", if in_ram() { "память" } else { "временный файл" }))?);
         let mut segment = Segment::from_response(&resp, 0, None)?;
         let mut etag = resp.headers().get(reqwest::header::ETAG)
             .filter(|v| v.as_bytes().starts_with(b"\"")).cloned();
         buf.state.lock().unwrap().len = segment.total;
+        if let Some(total) = segment.total {
+            buf.reserve(total).map_err(|e| format!("{}: {e}", buf.place()))?;
+        }
         let b = buf.clone();
         std::thread::spawn(move || {
             let mut chunk = vec![0u8; 64 * 1024];
@@ -96,7 +150,7 @@ impl Buf {
                     }
                 });
                 let res = match read {
-                    Ok(n) => write_at(&b.file, &chunk[..n], have).map(|()| n).map_err(|e| format!("временный файл: {e}")),
+                    Ok(n) => b.write_at(&chunk[..n], have).map(|()| n).map_err(|e| format!("{}: {e}", b.place())),
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => {
                         crate::config::log(format!("загрузка оборвалась на {have} байте: {}", crate::config::chain(&e)));
@@ -162,7 +216,7 @@ impl Buf {
     #[cfg(test)]
     pub(crate) fn from_bytes(bytes: &[u8]) -> Arc<Self> {
         let buf = Arc::new(Buf::new().unwrap());
-        write_at(&buf.file, bytes, 0).unwrap();
+        buf.write_at(bytes, 0).unwrap();
         {
             let mut state = buf.state.lock().unwrap();
             state.have = bytes.len() as u64;
@@ -173,7 +227,21 @@ impl Buf {
     }
 
     /// Уже готовый файл на диске: повтор, перемотка и кроссфейд как у докачанного трека.
-    pub fn from_file(file: File) -> Result<Arc<Buf>, String> {
+    pub fn from_file(mut file: File) -> Result<Arc<Buf>, String> {
+        if in_ram() {
+            file.seek(SeekFrom::Start(0)).map_err(|e| format!("кэш: {e}"))?;
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).map_err(|e| format!("кэш: {e}"))?;
+            if data.is_empty() {
+                return Err("пустой файл".into());
+            }
+            let len = data.len() as u64;
+            return Ok(Arc::new(Buf {
+                store: Store::Memory(Mutex::new(data)),
+                state: Mutex::new(State { have: len, len: Some(len), done: true, err: None }),
+                cv: Condvar::new(),
+            }));
+        }
         let len = file.metadata().map(|m| m.len()).or_else(|_| {
             let mut f = file.try_clone().map_err(|e| e.to_string())?;
             f.seek(SeekFrom::End(0)).map_err(|e| e.to_string())
@@ -182,7 +250,7 @@ impl Buf {
             return Err("пустой файл".into());
         }
         Ok(Arc::new(Buf {
-            file,
+            store: Store::File(file),
             state: Mutex::new(State { have: len, len: Some(len), done: true, err: None }),
             cv: Condvar::new(),
         }))
@@ -204,18 +272,30 @@ impl Buf {
             }
             st.have
         };
-        let mut src = self.file.try_clone().map_err(|e| e.to_string())?;
-        src.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-        let mut left = have;
-        let mut chunk = vec![0u8; 64 * 1024];
-        while left > 0 {
-            let take = left.min(chunk.len() as u64) as usize;
-            let n = src.read(&mut chunk[..take]).map_err(|e| e.to_string())?;
-            if n == 0 {
-                return Err("кэш: файл короче буфера".into());
+        match &self.store {
+            Store::File(file) => {
+                let mut src = file.try_clone().map_err(|e| e.to_string())?;
+                src.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+                let mut left = have;
+                let mut chunk = vec![0u8; 64 * 1024];
+                while left > 0 {
+                    let take = left.min(chunk.len() as u64) as usize;
+                    let n = src.read(&mut chunk[..take]).map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        return Err("кэш: файл короче буфера".into());
+                    }
+                    dest.write_all(&chunk[..n]).map_err(|e| e.to_string())?;
+                    left -= n as u64;
+                }
             }
-            dest.write_all(&chunk[..n]).map_err(|e| e.to_string())?;
-            left -= n as u64;
+            Store::Memory(mem) => {
+                let data = mem.lock().unwrap();
+                let have = have as usize;
+                if data.len() < have {
+                    return Err("кэш: файл короче буфера".into());
+                }
+                dest.write_all(&data[..have]).map_err(|e| e.to_string())?;
+            }
         }
         dest.sync_all().map_err(|e| e.to_string())?;
         Ok(have)
@@ -297,12 +377,12 @@ fn rand_suffix() -> u128 {
 }
 
 #[cfg(unix)]
-fn write_at(f: &File, data: &[u8], at: u64) -> io::Result<()> {
+fn write_file(f: &File, data: &[u8], at: u64) -> io::Result<()> {
     std::os::unix::fs::FileExt::write_all_at(f, data, at)
 }
 
 #[cfg(windows)]
-fn write_at(f: &File, mut data: &[u8], mut at: u64) -> io::Result<()> {
+fn write_file(f: &File, mut data: &[u8], mut at: u64) -> io::Result<()> {
     while !data.is_empty() {
         let n = std::os::windows::fs::FileExt::seek_write(f, data, at)?;
         data = &data[n..];
@@ -312,13 +392,37 @@ fn write_at(f: &File, mut data: &[u8], mut at: u64) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn read_at(f: &File, out: &mut [u8], at: u64) -> io::Result<usize> {
+fn read_file(f: &File, out: &mut [u8], at: u64) -> io::Result<usize> {
     std::os::unix::fs::FileExt::read_at(f, out, at)
 }
 
 #[cfg(windows)]
-fn read_at(f: &File, out: &mut [u8], at: u64) -> io::Result<usize> {
+fn read_file(f: &File, out: &mut [u8], at: u64) -> io::Result<usize> {
     std::os::windows::fs::FileExt::seek_read(f, out, at)
+}
+
+fn write_mem(mem: &Mutex<Vec<u8>>, data: &[u8], at: u64) -> io::Result<()> {
+    let at = usize::try_from(at).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "слишком большой буфер"))?;
+    let end = at.checked_add(data.len()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "слишком большой буфер"))?;
+    let mut buf = mem.lock().unwrap();
+    if buf.len() < end {
+        let extra = end - buf.len();
+        buf.try_reserve(extra).map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "не хватает памяти"))?;
+        buf.resize(end, 0);
+    }
+    buf[at..end].copy_from_slice(data);
+    Ok(())
+}
+
+fn read_mem(mem: &Mutex<Vec<u8>>, out: &mut [u8], at: u64) -> io::Result<usize> {
+    let at = usize::try_from(at).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "слишком большой буфер"))?;
+    let buf = mem.lock().unwrap();
+    if at >= buf.len() {
+        return Ok(0);
+    }
+    let n = out.len().min(buf.len() - at);
+    out[..n].copy_from_slice(&buf[at..at + n]);
+    Ok(n)
 }
 
 pub struct Reader {
@@ -340,7 +444,7 @@ impl Read for Reader {
         }
         drop(st);
         let n = out.len().min((have - self.pos) as usize);
-        let n = read_at(&self.buf.file, &mut out[..n], self.pos)?;
+        let n = self.buf.read_at(&mut out[..n], self.pos)?;
         self.pos += n as u64;
         Ok(n)
     }
@@ -374,7 +478,7 @@ mod tests {
 
     fn push(b: &Buf, data: &[u8], done: bool) {
         let mut st = b.state.lock().unwrap();
-        write_at(&b.file, data, st.have).unwrap();
+        b.write_at(data, st.have).unwrap();
         st.have += data.len() as u64;
         st.done = done;
         drop(st);
@@ -457,6 +561,41 @@ mod tests {
         let copy = dir.join("copy.bin");
         buf.copy_to(&mut File::create(&copy).unwrap()).unwrap();
         assert_eq!(std::fs::read(&copy).unwrap(), b"abcdef");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ram_store_reads_seeks_and_copies_without_a_temp_file() {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                set_in_ram(false);
+            }
+        }
+        let _restore = Restore;
+        set_in_ram(true);
+        let buf = Buf::from_bytes(b"abcdef");
+        assert!(matches!(buf.store, Store::Memory(_)));
+        let mut all = Vec::new();
+        buf.reader().read_to_end(&mut all).unwrap();
+        assert_eq!(all, b"abcdef");
+        let mut reader = buf.reader();
+        assert_eq!(reader.seek(SeekFrom::End(-2)).unwrap(), 4);
+        let mut tail = Vec::new();
+        reader.read_to_end(&mut tail).unwrap();
+        assert_eq!(tail, b"ef");
+        let dir = std::env::temp_dir().join(format!("yamusic-buf-ram-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let copy = dir.join("copy.bin");
+        buf.copy_to(&mut File::create(&copy).unwrap()).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"abcdef");
+        let path = dir.join("track.bin");
+        std::fs::write(&path, b"xyz").unwrap();
+        let from_disk = Buf::from_file(File::open(&path).unwrap()).unwrap();
+        assert!(matches!(from_disk.store, Store::Memory(_)));
+        let mut cached = Vec::new();
+        from_disk.reader().read_to_end(&mut cached).unwrap();
+        assert_eq!(cached, b"xyz");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

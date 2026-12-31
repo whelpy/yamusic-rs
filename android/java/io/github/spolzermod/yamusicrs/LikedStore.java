@@ -13,6 +13,8 @@ import java.io.OutputStream;
 
 /** Чтение и запись файлов кэша в дереве SAF без AndroidX. */
 public final class LikedStore {
+    private static final String[] EXTS = { "mp3", "m4a", "aac", "flac" };
+
     private LikedStore() {}
 
     public static String defaultDir(Activity activity) {
@@ -36,12 +38,22 @@ public final class LikedStore {
         return path.isEmpty() ? id : path;
     }
 
-    public static boolean exists(Activity activity, String treeUri, String stem) {
-        return findDocId(activity.getContentResolver(), Uri.parse(treeUri), stem) != null;
+    /** Имена готовых файлов кэша, по одному в строке. */
+    public static String listNames(Activity activity, String treeUri) {
+        StringBuilder out = new StringBuilder();
+        forEachChild(activity.getContentResolver(), Uri.parse(treeUri), (id, name, size) -> {
+            if (cacheName(name) && size > 0) {
+                if (out.length() > 0) {
+                    out.append('\n');
+                }
+                out.append(name);
+            }
+        });
+        return out.toString();
     }
 
-    public static int openReadFd(Activity activity, String treeUri, String stem) {
-        String docId = findDocId(activity.getContentResolver(), Uri.parse(treeUri), stem);
+    public static int openReadFd(Activity activity, String treeUri, String name) {
+        String docId = findExact(activity.getContentResolver(), Uri.parse(treeUri), name);
         if (docId == null) {
             return -1;
         }
@@ -59,31 +71,46 @@ public final class LikedStore {
         ContentResolver r = activity.getContentResolver();
         Uri tree = Uri.parse(treeUri);
         boolean any = false;
-        String docId;
-        while ((docId = findDocId(r, tree, stem)) != null) {
-            try {
-                DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, docId));
-                any = true;
-            } catch (Exception e) {
-                break;
-            }
+        for (String ext : EXTS) {
+            any |= deleteExact(r, tree, stem + "." + ext);
+        }
+        any |= deleteExact(r, tree, stem + ".part");
+        for (String ext : EXTS) {
+            any |= deleteExact(r, tree, stem + "." + ext + ".part");
         }
         return any;
     }
 
-    /** Скопировать готовый файл в дерево под именем `name`. */
+    public static void clear(Activity activity, String treeUri) {
+        ContentResolver r = activity.getContentResolver();
+        Uri tree = Uri.parse(treeUri);
+        forEachChild(r, tree, (id, name, size) -> {
+            if (cacheName(name) || (name != null && name.endsWith(".part"))) {
+                try {
+                    DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, id));
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    /** Скопировать готовый файл в дерево: сначала `name.part`, потом переименовать. */
     public static boolean importFile(Activity activity, String treeUri, String name, String srcPath) {
         ContentResolver r = activity.getContentResolver();
         Uri tree = Uri.parse(treeUri);
+        String part = name + ".part";
+        deleteExact(r, tree, part);
         deleteExact(r, tree, name);
+        Uri dest = null;
         try {
             Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
-            Uri dest = DocumentsContract.createDocument(r, parent, "application/octet-stream", name);
+            dest = DocumentsContract.createDocument(r, parent, "application/octet-stream", part);
             if (dest == null) {
                 return false;
             }
             try (InputStream in = new FileInputStream(srcPath); OutputStream out = r.openOutputStream(dest, "w")) {
                 if (out == null) {
+                    DocumentsContract.deleteDocument(r, dest);
                     return false;
                 }
                 byte[] buf = new byte[64 * 1024];
@@ -93,56 +120,92 @@ public final class LikedStore {
                 }
                 out.flush();
             }
+            Uri renamed = DocumentsContract.renameDocument(r, dest, name);
+            if (renamed == null) {
+                DocumentsContract.deleteDocument(r, dest);
+                return false;
+            }
             return true;
+        } catch (Exception e) {
+            if (dest != null) {
+                try {
+                    DocumentsContract.deleteDocument(r, dest);
+                } catch (Exception ignored) {
+                }
+            }
+            deleteExact(r, tree, part);
+            deleteExact(r, tree, name);
+            return false;
+        }
+    }
+
+    private static boolean cacheName(String name) {
+        if (name == null || name.endsWith(".part")) {
+            return false;
+        }
+        int dot = name.lastIndexOf('.');
+        if (dot <= 0) {
+            return false;
+        }
+        String ext = name.substring(dot + 1);
+        for (String known : EXTS) {
+            if (known.equals(ext)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean deleteExact(ContentResolver r, Uri tree, String name) {
+        String docId = findAny(r, tree, name);
+        if (docId == null) {
+            return false;
+        }
+        try {
+            return DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, docId));
         } catch (Exception e) {
             return false;
         }
     }
 
-    private static void deleteExact(ContentResolver r, Uri tree, String name) {
+    private static String findExact(ContentResolver r, Uri tree, String name) {
+        return find(r, tree, name, true);
+    }
+
+    private static String findAny(ContentResolver r, Uri tree, String name) {
+        return find(r, tree, name, false);
+    }
+
+    private static String find(ContentResolver r, Uri tree, String name, boolean nonempty) {
+        final String[] found = { null };
+        forEachChild(r, tree, (id, display, size) -> {
+            if (found[0] == null && name.equals(display) && (!nonempty || size > 0)) {
+                found[0] = id;
+            }
+        });
+        return found[0];
+    }
+
+    private interface Child {
+        void accept(String id, String name, long size);
+    }
+
+    private static void forEachChild(ContentResolver r, Uri tree, Child child) {
         String treeId = DocumentsContract.getTreeDocumentId(tree);
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId);
         try (Cursor c = r.query(children, new String[] {
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_SIZE
         }, null, null, null)) {
             if (c == null) {
                 return;
             }
             while (c.moveToNext()) {
-                if (name.equals(c.getString(1))) {
-                    try {
-                        DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)));
-                    } catch (Exception ignored) {
-                    }
-                    return;
-                }
-            }
-        }
-    }
-
-    /** Документ `{stem}.mp3` и другие расширения кэша, без `.part`. */
-    private static String findDocId(ContentResolver r, Uri tree, String stem) {
-        String treeId = DocumentsContract.getTreeDocumentId(tree);
-        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId);
-        try (Cursor c = r.query(children, new String[] {
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME
-        }, null, null, null)) {
-            if (c == null) {
-                return null;
-            }
-            while (c.moveToNext()) {
-                String name = c.getString(1);
-                if (name == null || name.endsWith(".part")) {
-                    continue;
-                }
-                if (name.equals(stem) || name.startsWith(stem + ".")) {
-                    return c.getString(0);
-                }
+                long size = c.isNull(2) ? 0 : c.getLong(2);
+                child.accept(c.getString(0), c.getString(1), size);
             }
         } catch (Exception ignored) {
         }
-        return null;
     }
 }

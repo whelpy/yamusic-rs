@@ -2,10 +2,10 @@
 //! Картинка размытая, поэтому считается в текстуре втрое меньше экрана и растягивается:
 //! пикселей в 9 раз меньше, а на глаз разницы нет. Оригинал считает каждый пиксель экрана.
 
-use yamusic_core::api::Mood;
 use crate::mood::{self, Palette};
 use glow::HasContext;
 use std::time::Instant;
+use yamusic_core::api::Mood;
 
 /// Во сколько раз текстура волны меньше экрана по каждой стороне.
 const DOWNSCALE: i32 = 3;
@@ -42,7 +42,12 @@ struct Tween {
 
 impl Tween {
     fn new(v: f32) -> Tween {
-        Tween { from: v, to: v, start: Instant::now(), ms: 1.0 }
+        Tween {
+            from: v,
+            to: v,
+            start: Instant::now(),
+            ms: 1.0,
+        }
     }
 
     fn done(&self, now: Instant) -> bool {
@@ -150,8 +155,15 @@ impl Wave {
         let verts: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
         let bytes: Vec<u8> = verts.iter().flat_map(|v| v.to_ne_bytes()).collect();
         gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &bytes, glow::STATIC_DRAW);
-        gl.bind_buffer(glow::ARRAY_BUFFER, native(saved_buffer).map(glow::NativeBuffer));
-        let vao = if gl.version().major >= 3 { Some(gl.create_vertex_array()?) } else { None };
+        gl.bind_buffer(
+            glow::ARRAY_BUFFER,
+            native(saved_buffer).map(glow::NativeBuffer),
+        );
+        let vao = if gl.version().major >= 3 {
+            Some(gl.create_vertex_array()?)
+        } else {
+            None
+        };
         let loc = |name: &str| gl.get_uniform_location(wave, name);
         let u = Uniforms {
             time: loc("vTime"),
@@ -218,7 +230,9 @@ impl Wave {
     /// Идёт ли переход: только тогда нужны новые кадры.
     pub fn animating(&self) -> bool {
         let now = Instant::now();
-        ![&self.mix, &self.alpha, &self.blobs].iter().all(|t| t.done(now))
+        ![&self.mix, &self.alpha, &self.blobs]
+            .iter()
+            .all(|t| t.done(now))
     }
 
     fn palette(&self, now: Instant) -> Palette {
@@ -259,7 +273,11 @@ impl Wave {
         let (w, h) = (width as i32 + 2 * shift.abs(), height as i32);
         let left = shift.min(0) * 2;
         let (tw, th) = ((w / DOWNSCALE).max(1), (h / DOWNSCALE).max(1));
-        if self.target.as_ref().is_none_or(|t| t.width != tw || t.height != th) {
+        if self
+            .target
+            .as_ref()
+            .is_none_or(|t| t.width != tw || t.height != th)
+        {
             if let Some(old) = self.target.take() {
                 gl.delete_framebuffer(old.fbo);
                 gl.delete_texture(old.tex);
@@ -308,7 +326,10 @@ impl Wave {
             }
             gl.uniform_3_f32_slice(u.color.as_ref(), &colors);
             gl.uniform_1_f32_slice(u.react.as_ref(), &[0.0; 3]);
-            gl.uniform_3_f32_slice(u.rotation.as_ref(), &[-0.3, 0.3, 0.2, -0.3, -0.3, -0.2, -0.3, -0.3, 0.2]);
+            gl.uniform_3_f32_slice(
+                u.rotation.as_ref(),
+                &[-0.3, 0.3, 0.2, -0.3, -0.3, -0.2, -0.3, -0.3, 0.2],
+            );
             gl.uniform_1_f32(u.interaction.as_ref(), 0.0);
             gl.uniform_2_f32(u.point.as_ref(), 0.0, 0.0);
             gl.uniform_1_f32(u.horizontal.as_ref(), 0.0);
@@ -319,7 +340,10 @@ impl Wave {
         }
 
         // Растянуть на экран с билинейной фильтрацией.
-        gl.bind_framebuffer(glow::FRAMEBUFFER, native(saved.framebuffer as i32).map(glow::NativeFramebuffer));
+        gl.bind_framebuffer(
+            glow::FRAMEBUFFER,
+            native(saved.framebuffer as i32).map(glow::NativeFramebuffer),
+        );
         gl.viewport(left, 0, w, h);
         gl.use_program(Some(self.blit));
         gl.active_texture(glow::TEXTURE0);
@@ -369,7 +393,10 @@ impl Wave {
         flag(glow::STENCIL_TEST, s.stencil);
         flag(glow::CULL_FACE, s.cull);
         gl.active_texture(glow::TEXTURE0);
-        gl.bind_texture(glow::TEXTURE_2D, native(s.texture as i32).map(glow::NativeTexture));
+        gl.bind_texture(
+            glow::TEXTURE_2D,
+            native(s.texture as i32).map(glow::NativeTexture),
+        );
         if let Some(sampler) = s.sampler {
             gl.bind_sampler(0, native(sampler as i32).map(glow::NativeSampler));
         }
@@ -377,9 +404,15 @@ impl Wave {
         if let Some(vao) = s.vao {
             gl.bind_vertex_array(native(vao as i32).map(glow::NativeVertexArray));
         }
-        gl.bind_buffer(glow::ARRAY_BUFFER, native(s.array_buffer as i32).map(glow::NativeBuffer));
+        gl.bind_buffer(
+            glow::ARRAY_BUFFER,
+            native(s.array_buffer as i32).map(glow::NativeBuffer),
+        );
         gl.use_program(native(s.program as i32).map(glow::NativeProgram));
-        gl.bind_framebuffer(glow::FRAMEBUFFER, native(s.framebuffer as i32).map(glow::NativeFramebuffer));
+        gl.bind_framebuffer(
+            glow::FRAMEBUFFER,
+            native(s.framebuffer as i32).map(glow::NativeFramebuffer),
+        );
         let [x, y, w, h] = s.viewport;
         gl.viewport(x, y, w, h);
     }
@@ -409,14 +442,23 @@ fn native(id: i32) -> Option<std::num::NonZeroU32> {
 
 /// Оригинал берёт случайное начало от 0 до 600, иначе после каждого запуска волна одна и та же.
 fn random_start() -> f32 {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
     (nanos % 600) as f32
 }
 
-unsafe fn program(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<glow::Program, String> {
+unsafe fn program(
+    gl: &glow::Context,
+    vertex: &str,
+    fragment: &str,
+) -> Result<glow::Program, String> {
     let p = gl.create_program()?;
     let mut shaders = Vec::new();
-    for (kind, src) in [(glow::VERTEX_SHADER, vertex), (glow::FRAGMENT_SHADER, fragment)] {
+    for (kind, src) in [
+        (glow::VERTEX_SHADER, vertex),
+        (glow::FRAGMENT_SHADER, fragment),
+    ] {
         let s = gl.create_shader(kind)?;
         gl.shader_source(s, src);
         gl.compile_shader(s);
@@ -459,21 +501,51 @@ unsafe fn make_target(gl: &glow::Context, width: i32, height: i32) -> Result<Tar
         glow::UNSIGNED_BYTE,
         glow::PixelUnpackData::Slice(None),
     );
-    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
-    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
-    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
-    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+    gl.tex_parameter_i32(
+        glow::TEXTURE_2D,
+        glow::TEXTURE_MIN_FILTER,
+        glow::LINEAR as i32,
+    );
+    gl.tex_parameter_i32(
+        glow::TEXTURE_2D,
+        glow::TEXTURE_MAG_FILTER,
+        glow::LINEAR as i32,
+    );
+    gl.tex_parameter_i32(
+        glow::TEXTURE_2D,
+        glow::TEXTURE_WRAP_S,
+        glow::CLAMP_TO_EDGE as i32,
+    );
+    gl.tex_parameter_i32(
+        glow::TEXTURE_2D,
+        glow::TEXTURE_WRAP_T,
+        glow::CLAMP_TO_EDGE as i32,
+    );
     gl.bind_texture(glow::TEXTURE_2D, native(prev_tex).map(glow::NativeTexture));
     let prev_fbo = gl.get_parameter_i32(glow::FRAMEBUFFER_BINDING);
     let fbo = gl.create_framebuffer()?;
     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-    gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
+    gl.framebuffer_texture_2d(
+        glow::FRAMEBUFFER,
+        glow::COLOR_ATTACHMENT0,
+        glow::TEXTURE_2D,
+        Some(tex),
+        0,
+    );
     let ok = gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
-    gl.bind_framebuffer(glow::FRAMEBUFFER, native(prev_fbo).map(glow::NativeFramebuffer));
+    gl.bind_framebuffer(
+        glow::FRAMEBUFFER,
+        native(prev_fbo).map(glow::NativeFramebuffer),
+    );
     if !ok {
         gl.delete_framebuffer(fbo);
         gl.delete_texture(tex);
         return Err("framebuffer волны не собрался".into());
     }
-    Ok(Target { fbo, tex, width, height })
+    Ok(Target {
+        fbo,
+        tex,
+        width,
+        height,
+    })
 }

@@ -592,6 +592,30 @@ export component SettingsPage inherits Rectangle {
                 on: App.download-flac;
                 clicked => { App.setting("download-flac"); }
             }
+            SettingItem {
+                title: T.t("Не хранить кеш на диске");
+                desc: T.t("Текущий трек и следующий хранятся в оперативной памяти");
+                toggle: true;
+                on: App.no-disk-cache;
+                clicked => { App.setting("no-disk-cache"); }
+            }
+            SettingItem {
+                title: T.t("Кешировать любимые треки");
+                desc: T.t("Любимые треки сохраняются при прослушивании и лайке и потом играют с диска");
+                toggle: true;
+                on: App.cache-liked;
+                clicked => { App.setting("cache-liked"); }
+            }
+            if App.cache-liked: SettingItem {
+                title: T.t("Папка для кэша");
+                desc: App.cache-liked-dir;
+                clicked => { App.setting("cache-liked-dir"); }
+            }
+            SettingItem {
+                title: T.t("Очистить кэш любимых треков");
+                desc: T.t("Удалить сохранённые файлы. При следующем прослушивании они скачаются снова");
+                clicked => { App.setting("cache-liked-clear"); }
+            }
             if App.hidden-blocks != "": SettingItem {
                 title: T.t("Вернуть скрытые блоки");
                 desc: App.hidden-blocks;

@@ -1,7 +1,5 @@
 //! Плеер в шторке уведомлений и на экране блокировки. Саму шторку ведёт MediaService.java.
 
-use yamusic_core::config::log;
-use yamusic_core::player::{Cmd, Player};
 use jni::objects::{GlobalRef, JClass, JObject, JValue};
 use jni::sys::{jint, jlong};
 use jni::{JNIEnv, NativeMethod};
@@ -9,6 +7,8 @@ use std::ffi::c_void;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+use yamusic_core::config::log;
+use yamusic_core::player::{Cmd, Player};
 
 const CLASS_NAME: &str = "io.github.spolzermod.yamusicrs.MediaService";
 
@@ -83,7 +83,15 @@ pub fn start(player: Player) {
             if cover.0 != t.id {
                 cover = (t.id.clone(), t.cover_url(400).and_then(|u| download(&u)));
             }
-            update(&t.title, &t.artists, cover.1.as_deref(), s.duration, s.position, s.playing, liked);
+            update(
+                &t.title,
+                &t.artists,
+                cover.1.as_deref(),
+                s.duration,
+                s.position,
+                s.playing,
+                liked,
+            );
             shown = Some(Shown {
                 id: t.id,
                 playing: s.playing,
@@ -110,21 +118,45 @@ fn download(url: &str) -> Option<Vec<u8>> {
 
 fn register() -> bool {
     crate::sys::with_env(|env, activity| {
-        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let loader = env
+            .call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+            .l()?;
         let name = env.new_string(CLASS_NAME)?;
         let class = env
-            .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?
+            .call_method(
+                &loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(&name)],
+            )?
             .l()?;
         let class = JClass::from(class);
         env.register_native_methods(
             &class,
             &[
-                NativeMethod { name: "action".into(), sig: "(I)V".into(), fn_ptr: on_action as *mut c_void },
-                NativeMethod { name: "seek".into(), sig: "(J)V".into(), fn_ptr: on_seek as *mut c_void },
-                NativeMethod { name: "volume".into(), sig: "(II)V".into(), fn_ptr: on_volume as *mut c_void },
+                NativeMethod {
+                    name: "action".into(),
+                    sig: "(I)V".into(),
+                    fn_ptr: on_action as *mut c_void,
+                },
+                NativeMethod {
+                    name: "seek".into(),
+                    sig: "(J)V".into(),
+                    fn_ptr: on_seek as *mut c_void,
+                },
+                NativeMethod {
+                    name: "volume".into(),
+                    sig: "(II)V".into(),
+                    fn_ptr: on_volume as *mut c_void,
+                },
             ],
         )?;
-        env.call_static_method(&class, "readVolume", "(Landroid/content/Context;)V", &[JValue::Object(activity)])?;
+        env.call_static_method(
+            &class,
+            "readVolume",
+            "(Landroid/content/Context;)V",
+            &[JValue::Object(activity)],
+        )?;
         let global = env.new_global_ref(&class)?;
         let _ = CLASS.set(global);
         Ok(())
@@ -132,7 +164,15 @@ fn register() -> bool {
     .is_some()
 }
 
-fn update(title: &str, artists: &str, cover: Option<&[u8]>, duration: f32, position: f32, playing: bool, liked: bool) {
+fn update(
+    title: &str,
+    artists: &str,
+    cover: Option<&[u8]>,
+    duration: f32,
+    position: f32,
+    playing: bool,
+    liked: bool,
+) {
     let Some(class) = CLASS.get() else { return };
     let ok = crate::sys::with_env(|env, activity| {
         let title = env.new_string(title)?;

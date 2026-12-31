@@ -3,6 +3,7 @@
 pub mod assets;
 pub mod images;
 pub mod liked_cache;
+pub mod liked_store;
 pub mod net_store;
 pub mod palette;
 pub mod save;

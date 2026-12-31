@@ -22,7 +22,9 @@ export global Prof {
     in-out property <bool> crossfade;
     in-out property <bool> updates;
     in-out property <bool> cache-liked;
+    in-out property <bool> no-disk-cache;
     in property <string> cache-path;
+    in-out property <bool> cache-clear-open;
     in-out property <bool> eq-on;
     in-out property <int> eq-preset;
     in property <[string]> eq-presets;
@@ -31,6 +33,7 @@ export global Prof {
     in property <string> update;
     callback changed();
     callback pick-cache-folder();
+    callback clear-cache();
     callback less-ai-changed();
     callback eq-changed();
     callback eq-band(int, float);
@@ -572,6 +575,17 @@ component SettingsPage inherits Screen {
         Section { text: "Хранилище"; }
         SetRow {
             icons: root.icons;
+            title: "Не хранить кеш на диске";
+            text: "Текущий трек и следующий хранятся в оперативной памяти";
+            kind: 1;
+            on: Prof.no-disk-cache;
+            clicked => {
+                Prof.no-disk-cache = !Prof.no-disk-cache;
+                Prof.changed();
+            }
+        }
+        SetRow {
+            icons: root.icons;
             title: "Кешировать любимые треки на карту";
             text: "Любимые треки сохраняются при прослушивании и лайке и потом играют с диска";
             kind: 1;
@@ -586,6 +600,12 @@ component SettingsPage inherits Screen {
             title: "Папка для кэша";
             text: Prof.cache-path;
             clicked => { Prof.pick-cache-folder(); }
+        }
+        SetRow {
+            icons: root.icons;
+            title: "Очистить кэш любимых треков";
+            text: "Удалить сохранённые файлы. При следующем прослушивании они скачаются снова";
+            clicked => { Prof.cache-clear-open = true; }
         }
         Section { text: "Воспроизведение"; }
         SetRow {
@@ -898,6 +918,59 @@ export component LogoutSheet inherits Sheet {
         }
         TouchArea {
             clicked => { Prof.logout-open = false; }
+        }
+    }
+}
+
+export component CacheClearSheet inherits Sheet {
+    panel-height: 260px;
+    panel-color: T.dark ? #141414 : #fff;
+    open <=> Prof.cache-clear-open;
+    Text {
+        y: 48px;
+        width: parent.width;
+        text: "Очистить кэш любимых треков?";
+        color: T.fg;
+        font-size: 24px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    Rectangle {
+        x: 16px;
+        y: 116px;
+        width: parent.width - 32px;
+        height: 50px;
+        border-radius: 25px;
+        background: T.dark ? #fff : #2a2a33;
+        Text {
+            text: "Очистить";
+            color: T.dark ? #000 : #fff;
+            font-size: 17px;
+            font-weight: 500;
+        }
+        TouchArea {
+            clicked => {
+                Prof.cache-clear-open = false;
+                Prof.clear-cache();
+            }
+        }
+    }
+    Rectangle {
+        x: 16px;
+        y: 180px;
+        width: parent.width - 32px;
+        height: 50px;
+        border-radius: 25px;
+        background: T.card;
+        Text {
+            text: "Отмена";
+            color: T.fg;
+            font-size: 17px;
+            font-weight: 500;
+        }
+        TouchArea {
+            clicked => { Prof.cache-clear-open = false; }
         }
     }
 }

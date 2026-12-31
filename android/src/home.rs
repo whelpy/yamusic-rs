@@ -7,14 +7,18 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-use yamusic_core::api::{self, Api, WheelItem};
+use yamusic_core::api::{self, Api, WheelItem, WAVE};
 use yamusic_core::config::log;
+use yamusic_core::player::Source;
 
 struct Home {
     ui: slint::Weak<App>,
+    api: Arc<Api>,
     images: Images,
     blobs: Blobs,
     wheel: Vec<WheelItem>,
+    /// Для какой волны загружено колесо; None — ещё не грузили.
+    wheel_seeds: Option<Vec<String>>,
 }
 
 thread_local! {
@@ -25,20 +29,33 @@ fn with_home<R>(f: impl FnOnce(&mut Home) -> R) -> Option<R> {
     HOME.with(|h| h.borrow_mut().as_mut().map(f))
 }
 
-/// Вошли в аккаунт: загрузить колесо.
+/// Сиды контекста колеса: по ним сервер добавляет «Назад к привычному» и «Встряхнуть».
+fn wheel_seeds(source: &Source) -> Vec<String> {
+    match source {
+        Source::Wave => vec![WAVE.to_string()],
+        Source::Seed { station, .. } => vec![station.clone()],
+        Source::List { .. } => Vec::new(),
+    }
+}
+
+/// Вошли в аккаунт: загрузить колесо обычной «Моей волны».
 pub fn start(ui: &App, api: Arc<Api>, images: Images) {
     HOME.with(|h| {
-        *h.borrow_mut() = Some(Home { ui: ui.as_weak(), images, blobs: Blobs::default(), wheel: Vec::new() });
-    });
-    std::thread::spawn(move || {
-        let wheel = api.wheel(&[]);
-        let _ = slint::invoke_from_event_loop(move || match wheel {
-            Ok(items) => {
-                with_home(|h| h.set_wheel(items));
-            }
-            Err(e) => log(format!("колесо: {e}")),
+        *h.borrow_mut() = Some(Home {
+            ui: ui.as_weak(),
+            api,
+            images,
+            blobs: Blobs::default(),
+            wheel: Vec::new(),
+            wheel_seeds: None,
         });
     });
+    sync_wheel(&Source::Wave);
+}
+
+/// Колесо зависит от играющей волны: сменилась волна — спросить его заново.
+pub fn sync_wheel(source: &Source) {
+    with_home(|h| h.sync_wheel(source));
 }
 
 /// Карточка колеса по номеру.
@@ -47,8 +64,31 @@ pub fn wheel_item(i: usize) -> Option<WheelItem> {
 }
 
 impl Home {
+    fn sync_wheel(&mut self, source: &Source) {
+        let seeds = wheel_seeds(source);
+        if self.wheel_seeds.as_ref() == Some(&seeds) {
+            return;
+        }
+        self.wheel_seeds = Some(seeds.clone());
+        let api = self.api.clone();
+        std::thread::spawn(move || {
+            let wheel = api.wheel(&seeds);
+            let _ = slint::invoke_from_event_loop(move || match wheel {
+                Ok(items) => {
+                    with_home(|h| {
+                        if h.wheel_seeds.as_ref() == Some(&seeds) {
+                            h.set_wheel(items);
+                        }
+                    });
+                }
+                Err(e) => log(format!("колесо: {e}")),
+            });
+        });
+    }
+
     fn set_wheel(&mut self, items: Vec<WheelItem>) {
         let Some(ui) = self.ui.upgrade() else { return };
+        let first = self.wheel.is_empty();
         let rows: Vec<WheelCard> = items
             .iter()
             .map(|w| WheelCard {
@@ -73,7 +113,7 @@ impl Home {
         }
         ui.set_wheel(ModelRc::from(model));
         // У оригинала по центру вторая карточка, первая выглядывает слева.
-        if items.len() > 1 {
+        if first && items.len() > 1 {
             ui.set_wheel_offset(ui.get_wheel_home());
         }
         self.wheel = items;

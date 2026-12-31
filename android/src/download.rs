@@ -31,7 +31,11 @@ pub fn start(api: Arc<Api>, folder: &Path, naming: Naming, tracks: Vec<Track>) {
     // Lossless качаем, когда в настройках выбрано «Превосходное».
     let flac = api::QUALITY.load(Ordering::Relaxed) == 0;
     let total = tracks.len();
-    toast(if total == 1 { "Скачиваем трек".into() } else { format!("Скачиваем {}", crate::pages::tracks_word(total as u64)) });
+    toast(if total == 1 {
+        "Скачиваем трек".into()
+    } else {
+        format!("Скачиваем {}", crate::pages::tracks_word(total as u64))
+    });
     std::thread::spawn(move || {
         let tmp = sys::cache_base().join("downloads");
         let (mut ok, mut failed) = (0, 0);
@@ -40,8 +44,16 @@ pub fn start(api: Arc<Api>, folder: &Path, naming: Naming, tracks: Vec<Track>) {
                 ok += 1;
                 continue;
             }
-            match save_track(&api, &tmp, t, naming, flac, concat!("yamusic-rs ", env!("CARGO_PKG_VERSION")), &AtomicBool::new(false))
-                .and_then(|file| move_to(&file, &dir))
+            match save_track(
+                &api,
+                &tmp,
+                t,
+                naming,
+                flac,
+                concat!("yamusic-rs ", env!("CARGO_PKG_VERSION")),
+                &AtomicBool::new(false),
+            )
+            .and_then(|file| move_to(&file, &dir))
             {
                 Ok(path) => {
                     sys::scan_file(&path);

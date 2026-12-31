@@ -325,6 +325,35 @@ impl Ctx {
                 st.cfg.download_flac = on;
                 st.cfg.save();
             }
+            "no-disk-cache" => {
+                let on = !app.get_no_disk_cache();
+                app.set_no_disk_cache(on);
+                yamusic_core::audio::stream::set_in_ram(on);
+                let mut st = self.st.borrow_mut();
+                st.cfg.no_disk_cache = on;
+                st.cfg.save();
+            }
+            "cache-liked" => {
+                let on = !app.get_cache_liked();
+                app.set_cache_liked(on);
+                let mut st = self.st.borrow_mut();
+                st.cfg.cache_liked = on;
+                st.cfg.save();
+                yamusic_core::data::liked_store::reload_settings();
+                app.set_cache_liked_dir(yamusic_core::data::liked_store::display_path().into());
+            }
+            "cache-liked-dir" => {
+                let cur = yamusic_core::data::liked_store::display_path();
+                let Some(dir) = sys::pick_folder(ui.window(), &crate::i18n::tr("Папка для кэша"), &cur) else { return };
+                yamusic_core::data::liked_store::set_folder(dir);
+                let mut st = self.st.borrow_mut();
+                st.cfg = Config::load();
+                app.set_cache_liked_dir(yamusic_core::data::liked_store::display_path().into());
+            }
+            "cache-liked-clear" => {
+                yamusic_core::data::liked_store::clear();
+                self.toast("Кэш любимых треков очищен");
+            }
             "hidden-blocks" => {
                 {
                     let mut st = self.st.borrow_mut();

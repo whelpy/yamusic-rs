@@ -1,11 +1,11 @@
 //! Шрифты и шейдер волны берутся из установленной Яндекс Музыки, как на десктопе из
 //! app.asar: в репозитории их нет. APK — обычный zip, читаем из него только нужные файлы.
 
-use yamusic_core::config::log;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use yamusic_core::config::log;
 
 const PACKAGE: &str = "ru.yandex.music";
 
@@ -49,7 +49,9 @@ impl Apk {
         file.seek(SeekFrom::Start(len - tail_len)).ok()?;
         let mut tail = vec![0u8; tail_len as usize];
         file.read_exact(&mut tail).ok()?;
-        let eocd = tail.windows(4).rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])?;
+        let eocd = tail
+            .windows(4)
+            .rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])?;
         let u16_at = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
         let u32_at = |b: &[u8], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
         let count = u16_at(&tail, eocd + 10) as usize;
@@ -85,7 +87,8 @@ impl Apk {
         let mut head = [0u8; 30];
         self.file.seek(SeekFrom::Start(e.header)).ok()?;
         self.file.read_exact(&mut head).ok()?;
-        let skip = u16::from_le_bytes([head[26], head[27]]) as u64 + u16::from_le_bytes([head[28], head[29]]) as u64;
+        let skip = u16::from_le_bytes([head[26], head[27]]) as u64
+            + u16::from_le_bytes([head[28], head[29]]) as u64;
         self.file.seek(SeekFrom::Start(e.header + 30 + skip)).ok()?;
         let mut packed = vec![0u8; e.packed as usize];
         self.file.read_exact(&mut packed).ok()?;
@@ -102,7 +105,11 @@ impl Apk {
     /// Векторная иконка `res/drawable*/<name>.xml` в виде SVG.
     pub fn icon(&mut self, name: &str) -> Option<String> {
         let suffix = format!("/{name}.xml");
-        let path = self.entries.keys().find(|k| k.starts_with("res/drawable") && k.ends_with(&suffix))?.clone();
+        let path = self
+            .entries
+            .keys()
+            .find(|k| k.starts_with("res/drawable") && k.ends_with(&suffix))?
+            .clone();
         let svg = crate::vector::to_svg(&self.read(&path)?);
         if svg.is_none() {
             log(format!("иконка {name} не разобралась"));
@@ -122,8 +129,12 @@ impl Apk {
     }
 
     fn dex_names(&self) -> Vec<String> {
-        let mut names: Vec<String> =
-            self.entries.keys().filter(|n| n.starts_with("classes") && n.ends_with(".dex")).cloned().collect();
+        let mut names: Vec<String> = self
+            .entries
+            .keys()
+            .filter(|n| n.starts_with("classes") && n.ends_with(".dex"))
+            .cloned()
+            .collect();
         // В старших dex код приложения, а не библиотек: шейдер найдётся быстрее.
         names.sort_by_key(|n| std::cmp::Reverse(n.len()));
         names

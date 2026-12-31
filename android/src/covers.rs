@@ -47,7 +47,10 @@ impl Images {
                 });
             });
         });
-        let images = Images { inner: Default::default(), loader };
+        let images = Images {
+            inner: Default::default(),
+            loader,
+        };
         CURRENT.with(|c| *c.borrow_mut() = Some(images.clone()));
         images
     }
@@ -83,7 +86,11 @@ impl Images {
             return;
         }
         let first = !inner.waiting.contains_key(&key);
-        inner.waiting.entry(key.clone()).or_default().push(Box::new(f));
+        inner
+            .waiting
+            .entry(key.clone())
+            .or_default()
+            .push(Box::new(f));
         drop(inner);
         if !first {
             self.loader.promote(&key, ask);
@@ -114,7 +121,14 @@ impl Images {
 
     fn evict(inner: &mut Inner, limit: usize) {
         while inner.bytes > limit && inner.cache.len() > 1 {
-            let Some(oldest) = inner.cache.iter().min_by_key(|(_, e)| e.tick).map(|(k, _)| k.clone()) else { break };
+            let Some(oldest) = inner
+                .cache
+                .iter()
+                .min_by_key(|(_, e)| e.tick)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
             if let Some(e) = inner.cache.remove(&oldest) {
                 inner.bytes = inner.bytes.saturating_sub(e.bytes);
             }
@@ -126,12 +140,20 @@ impl Images {
         let waiters = inner.waiting.remove(&key).unwrap_or_default();
         let Some(img) = img else { return };
         let bytes = img.pixels.len();
-        let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&img.pixels, img.width, img.height);
+        let buf =
+            SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&img.pixels, img.width, img.height);
         let image = Image::from_rgba8(buf);
         inner.tick += 1;
         let tick = inner.tick;
         inner.bytes += bytes;
-        inner.cache.insert(key, Entry { image: image.clone(), bytes, tick });
+        inner.cache.insert(
+            key,
+            Entry {
+                image: image.clone(),
+                bytes,
+                tick,
+            },
+        );
         Self::evict(&mut inner, BUDGET);
         drop(inner);
         for w in waiters {
